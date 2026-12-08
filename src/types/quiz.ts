@@ -44,10 +44,22 @@ export interface ActiveAttemptResponse {
   startedAt: string;
   expiresAt: string;
   remainingSeconds: number;
+  currentPosition: number;
   questions: ExamQuestionClient[];
   responses: Record<number, number>; // position -> chosen shuffled option index (0..3)
   markedForReview: number[]; // list of 1-based positions
   visited: number[]; // list of 1-based positions
+}
+
+export interface PausedAttemptSummary {
+  attemptId: string;
+  chapterNumber: number;
+  chapterTitleEn: string;
+  chapterTitleHi: string;
+  currentPosition: number;
+  totalQuestions: number;
+  answeredCount: number;
+  remainingSeconds: number;
 }
 
 export interface AttemptResult {

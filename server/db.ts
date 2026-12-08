@@ -112,6 +112,19 @@ db.exec(`
   );
 `);
 
+// Backwards-compatible migration for Pause & Resume columns
+const attemptCols = db.prepare(`PRAGMA table_info(attempts)`).all() as Array<{ name: string }>;
+const attemptColNames = new Set(attemptCols.map((c) => c.name));
+if (!attemptColNames.has('is_paused')) {
+  db.exec(`ALTER TABLE attempts ADD COLUMN is_paused INTEGER NOT NULL DEFAULT 0`);
+}
+if (!attemptColNames.has('paused_remaining_seconds')) {
+  db.exec(`ALTER TABLE attempts ADD COLUMN paused_remaining_seconds INTEGER`);
+}
+if (!attemptColNames.has('current_position')) {
+  db.exec(`ALTER TABLE attempts ADD COLUMN current_position INTEGER NOT NULL DEFAULT 1`);
+}
+
 function splitBilingualOption(raw: string): BilingualOption {
   const parts = raw.split('|');
   if (parts.length >= 2) {
@@ -360,6 +373,9 @@ export interface AttemptDbRow {
   percentage: number;
   result_status: 'PASS' | 'FAIL' | null;
   time_taken_seconds: number;
+  is_paused?: number;
+  paused_remaining_seconds?: number | null;
+  current_position?: number;
 }
 
 export function buildAttemptResult(attempt: AttemptDbRow, chapter: ChapterSummary): AttemptResult {
@@ -500,10 +516,12 @@ export function finalizeAttempt(
       percentage >= chapter.passingPercentage ? 'PASS' : 'FAIL';
 
     const nowMs = Date.now();
-    const startedMs = new Date(attempt.started_at).getTime();
     const maxDurationSec = chapter.durationMinutes * 60;
-    const rawElapsed = Math.max(1, Math.round((nowMs - startedMs) / 1000));
-    const timeTakenSeconds = Math.min(rawElapsed, maxDurationSec);
+    const remainingSec =
+      attempt.is_paused === 1 && typeof attempt.paused_remaining_seconds === 'number'
+        ? Math.max(0, attempt.paused_remaining_seconds)
+        : Math.max(0, Math.floor((new Date(attempt.expires_at).getTime() - nowMs) / 1000));
+    const timeTakenSeconds = Math.max(1, Math.min(maxDurationSec, maxDurationSec - remainingSec));
     const submittedAt = new Date(nowMs).toISOString();
 
     db.prepare(
@@ -511,6 +529,8 @@ export function finalizeAttempt(
       UPDATE attempts
       SET
         status = 'submitted',
+        is_paused = 0,
+        paused_remaining_seconds = NULL,
         responses_json = ?,
         submitted_at = ?,
         total_questions = ?,

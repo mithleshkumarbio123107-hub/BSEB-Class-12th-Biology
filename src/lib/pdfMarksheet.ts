@@ -44,42 +44,47 @@ export function downloadResultPdf(result: AttemptResult): void {
 
   // Top Navy Banner
   doc.setFillColor(15, 41, 74);
-  doc.rect(margin, 16, contentWidth, 30, 'F');
+  doc.rect(margin, 15, contentWidth, 34, 'F');
+
+  doc.setTextColor(110, 231, 183);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.text('STUDENT COACHING INSTITUTE, GYANIMORE', pageWidth / 2, 22.5, { align: 'center' });
 
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text('BSEB CLASS 12 BIOLOGY ONLINE TEST SERIES', pageWidth / 2, 26, { align: 'center' });
+  doc.setFontSize(13.5);
+  doc.text('BSEB CLASS 12 BIOLOGY ONLINE TEST SERIES', pageWidth / 2, 30, { align: 'center' });
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
+  doc.setFontSize(8.8);
   doc.setTextColor(219, 234, 254);
   doc.text(
     'Bihar School Examination Board (Class 12)  |  NCERT Bilingual Assessment Portal',
     pageWidth / 2,
-    33,
+    36.5,
     { align: 'center' }
   );
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10.5);
+  doc.setFontSize(10);
   doc.setTextColor(255, 255, 255);
-  doc.text('STATEMENT OF MARKS / EXAMINATION MARKSHEET', pageWidth / 2, 41, { align: 'center' });
+  doc.text('STATEMENT OF MARKS / EXAMINATION MARKSHEET', pageWidth / 2, 44, { align: 'center' });
 
   // Attempt Reference Bar
   doc.setFillColor(235, 244, 255);
-  doc.rect(margin, 50, contentWidth, 10, 'F');
+  doc.rect(margin, 52, contentWidth, 9.5, 'F');
   doc.setDrawColor(191, 219, 254);
-  doc.rect(margin, 50, contentWidth, 10);
+  doc.rect(margin, 52, contentWidth, 9.5);
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(15, 41, 74);
-  doc.text(`Attempt ID: ${result.attemptId}`, margin + 4, 56.5);
+  doc.text(`Attempt ID: ${result.attemptId}`, margin + 4, 58.2);
   doc.text(
     `Submitted: ${formatSubmittedDateTime(result.submittedAt)}`,
     pageWidth - margin - 4,
-    56.5,
+    58.2,
     { align: 'right' }
   );
 
@@ -216,24 +221,53 @@ export function downloadResultPdf(result: AttemptResult): void {
     align: 'right',
   });
 
+  // Official Institute & Signatory Block
+  const sigY = Math.min(y + 32, 232);
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(0.35);
+  doc.rect(margin, sigY, contentWidth, 23, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(15, 41, 74);
+  doc.text('STUDENT COACHING INSTITUTE, GYANIMORE', pageWidth / 2, sigY + 6.5, {
+    align: 'center',
+  });
+
+  doc.setDrawColor(226, 232, 240);
+  doc.line(margin + 6, sigY + 9.5, pageWidth - margin - 6, sigY + 9.5);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(15, 41, 74);
+  doc.text('Mr. Vishwajeet Kumar', margin + contentWidth * 0.25, sigY + 15.5, { align: 'center' });
+  doc.text('Mr. Mithlesh Kumar', margin + contentWidth * 0.75, sigY + 15.5, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(71, 85, 105);
+  doc.text('Director', margin + contentWidth * 0.25, sigY + 20, { align: 'center' });
+  doc.text('Incharge', margin + contentWidth * 0.75, sigY + 20, { align: 'center' });
+
   // Footer verification block
   doc.setDrawColor(203, 213, 225);
   doc.setLineWidth(0.3);
-  doc.line(margin, 258, pageWidth - margin, 258);
+  doc.line(margin, 261, pageWidth - margin, 261);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.2);
+  doc.setFontSize(8);
   doc.setTextColor(100, 116, 139);
   doc.text(
-    'This is an electronically generated examination marksheet from the BSEB Class 12 Biology Online Test Series.',
+    'Electronically generated marksheet  |  STUDENT COACHING INSTITUTE, GYANIMORE  |  BSEB Class 12 Biology',
     pageWidth / 2,
-    265,
+    267,
     { align: 'center' }
   );
   doc.text(
     `Attempt Reference: ${result.attemptId}  |  Passing Benchmark: ${result.passingPercentage}%  |  Scoring: +1 Correct, 0 Incorrect`,
     pageWidth / 2,
-    270.5,
+    272,
     { align: 'center' }
   );
 

@@ -96,7 +96,10 @@ export function ResultMarksheet({
       <article className="marksheet-sheet overflow-hidden rounded-2xl border-2 border-[#0F294A] bg-white shadow-lg">
         {/* Institutional Header */}
         <header className="bg-[#0F294A] px-6 py-6 text-center text-white sm:px-8">
-          <p className="text-xs font-semibold uppercase tracking-widest text-blue-200">
+          <p className="text-sm font-extrabold uppercase tracking-widest text-emerald-300 sm:text-base">
+            STUDENT COACHING INSTITUTE, GYANIMORE
+          </p>
+          <p className="mt-1 text-xs font-semibold uppercase tracking-widest text-blue-200">
             Bihar School Examination Board (Class 12) · NCERT Bilingual Assessment
           </p>
           <h1 className="mt-1.5 text-xl font-extrabold tracking-tight sm:text-2xl">
@@ -279,10 +282,32 @@ export function ResultMarksheet({
             </div>
           </section>
 
+          {/* Official Institute & Signatory Block */}
+          <section className="rounded-xl border border-slate-200 bg-slate-50/80 px-5 py-4">
+            <p className="text-center text-sm font-extrabold uppercase tracking-wider text-[#0F294A]">
+              STUDENT COACHING INSTITUTE, GYANIMORE
+            </p>
+            <div className="mt-4 grid grid-cols-1 gap-4 border-t border-slate-200 pt-4 text-center sm:grid-cols-2">
+              <div>
+                <p className="text-sm font-bold text-[#0F294A]">Mr. Vishwajeet Kumar</p>
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+                  Director
+                </p>
+              </div>
+              <div>
+                <p className="text-sm font-bold text-[#0F294A]">Mr. Mithlesh Kumar</p>
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+                  Incharge
+                </p>
+              </div>
+            </div>
+          </section>
+
           {/* Footer Verification */}
           <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4 text-[11px] text-slate-500">
             <span>
-              Electronically generated marksheet · BSEB Class 12 Biology Online Test Series
+              Electronically generated marksheet · STUDENT COACHING INSTITUTE, GYANIMORE · BSEB
+              Class 12 Biology Online Test Series
             </span>
             <span className="font-mono">Ref: {result.attemptId}</span>
           </footer>

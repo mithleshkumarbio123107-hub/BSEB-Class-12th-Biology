@@ -69,6 +69,7 @@ export async function saveAttemptProgress(
     responses: Record<number, number>;
     markedForReview: number[];
     visited: number[];
+    currentPosition: number;
   }
 ): Promise<{ ok: boolean; remainingSeconds: number }> {
   return requestJson<{ ok: boolean; remainingSeconds: number }>(
@@ -78,6 +79,26 @@ export async function saveAttemptProgress(
       body: JSON.stringify(payload),
     }
   );
+}
+
+export async function pauseQuizAttempt(
+  attemptId: string,
+  payload: {
+    responses: Record<number, number>;
+    markedForReview: number[];
+    visited: number[];
+    currentPosition: number;
+  }
+): Promise<{ ok: boolean; attemptId: string; remainingSeconds: number; currentPosition: number }> {
+  return requestJson<{
+    ok: boolean;
+    attemptId: string;
+    remainingSeconds: number;
+    currentPosition: number;
+  }>(`/api/attempts/${encodeURIComponent(attemptId)}/pause`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function submitQuizAttempt(

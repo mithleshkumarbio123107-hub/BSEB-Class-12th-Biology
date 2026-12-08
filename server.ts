@@ -151,6 +151,7 @@ function hydrateActiveAttempt(attempt: AttemptDbRow): ActiveAttemptResponse | nu
     startedAt: attempt.started_at,
     expiresAt: attempt.expires_at,
     remainingSeconds,
+    currentPosition: attempt.current_position || 1,
     questions,
     responses,
     markedForReview,
@@ -280,20 +281,96 @@ app.get('/api/attempts/:attemptId', (req: Request, res: Response) => {
       return;
     }
 
-    // Auto-submit on server if countdown timer has already expired
-    const remainingMs = new Date(attempt.expires_at).getTime() - Date.now();
-    if (remainingMs <= 0) {
-      const result = finalizeAttempt(attempt.id);
-      res.json({ status: 'submitted', result });
-      return;
+    // If attempt was paused, unfreeze it and restore exact remaining time
+    let activeRow = attempt;
+    if (attempt.is_paused === 1) {
+      const frozenSec = Math.max(1, attempt.paused_remaining_seconds ?? 60);
+      const resumedExpiresAt = new Date(Date.now() + frozenSec * 1000).toISOString();
+      db.prepare(
+        `
+        UPDATE attempts
+        SET is_paused = 0, paused_remaining_seconds = NULL, expires_at = ?
+        WHERE id = ? AND status = 'in_progress'
+        `
+      ).run(resumedExpiresAt, attempt.id);
+      activeRow = db
+        .prepare(`SELECT * FROM attempts WHERE id = ?`)
+        .get(attempt.id) as AttemptDbRow;
+    } else {
+      // Auto-submit on server if countdown timer has already expired
+      const remainingMs = new Date(attempt.expires_at).getTime() - Date.now();
+      if (remainingMs <= 0) {
+        const result = finalizeAttempt(attempt.id);
+        res.json({ status: 'submitted', result });
+        return;
+      }
     }
 
-    const hydrated = hydrateActiveAttempt(attempt);
+    const hydrated = hydrateActiveAttempt(activeRow);
     res.json(hydrated);
   } catch (err) {
     res.status(500).json({ error: 'Failed to retrieve quiz attempt.' });
   }
 });
+
+function sanitizeAttemptProgressInput(
+  body: Record<string, unknown>,
+  attempt: AttemptDbRow
+): {
+  cleanResponses: Record<string, number>;
+  cleanMarked: number[];
+  cleanVisited: number[];
+  cleanCurrentPosition: number;
+} {
+  const { responses, markedForReview, visited, currentPosition } = body ?? {};
+  const maxQ = attempt.total_questions;
+
+  const cleanResponses: Record<string, number> = {};
+  if (responses && typeof responses === 'object') {
+    for (const [k, v] of Object.entries(responses)) {
+      const pos = Number(k);
+      if (
+        Number.isInteger(pos) &&
+        pos >= 1 &&
+        pos <= maxQ &&
+        typeof v === 'number' &&
+        Number.isInteger(v) &&
+        v >= 0 &&
+        v <= 3
+      ) {
+        cleanResponses[String(pos)] = v;
+      }
+    }
+  }
+
+  const cleanMarked = Array.isArray(markedForReview)
+    ? Array.from(
+        new Set(
+          markedForReview.filter(
+            (n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= maxQ
+          )
+        )
+      )
+    : JSON.parse(attempt.marked_json || '[]');
+
+  const cleanVisited = Array.isArray(visited)
+    ? Array.from(
+        new Set(
+          visited.filter(
+            (n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= maxQ
+          )
+        )
+      )
+    : JSON.parse(attempt.visited_json || '[1]');
+
+  const posNum = Number(currentPosition);
+  const cleanCurrentPosition =
+    Number.isInteger(posNum) && posNum >= 1 && posNum <= maxQ
+      ? posNum
+      : attempt.current_position || 1;
+
+  return { cleanResponses, cleanMarked, cleanVisited, cleanCurrentPosition };
+}
 
 app.patch('/api/attempts/:attemptId/progress', (req: Request, res: Response) => {
   try {
@@ -312,63 +389,31 @@ app.patch('/api/attempts/:attemptId/progress', (req: Request, res: Response) => 
       return;
     }
 
+    if (attempt.is_paused === 1) {
+      res.json({ ok: true, remainingSeconds: attempt.paused_remaining_seconds ?? 0 });
+      return;
+    }
+
     if (new Date(attempt.expires_at).getTime() <= Date.now()) {
       const result = finalizeAttempt(attempt.id);
       res.status(409).json({ error: 'Exam timer expired. Quiz was auto-submitted.', result });
       return;
     }
 
-    const { responses, markedForReview, visited } = req.body ?? {};
-    const maxQ = attempt.total_questions;
-
-    const cleanResponses: Record<string, number> = {};
-    if (responses && typeof responses === 'object') {
-      for (const [k, v] of Object.entries(responses)) {
-        const pos = Number(k);
-        if (
-          Number.isInteger(pos) &&
-          pos >= 1 &&
-          pos <= maxQ &&
-          typeof v === 'number' &&
-          Number.isInteger(v) &&
-          v >= 0 &&
-          v <= 3
-        ) {
-          cleanResponses[String(pos)] = v;
-        }
-      }
-    }
-
-    const cleanMarked = Array.isArray(markedForReview)
-      ? Array.from(
-          new Set(
-            markedForReview.filter(
-              (n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= maxQ
-            )
-          )
-        )
-      : JSON.parse(attempt.marked_json || '[]');
-
-    const cleanVisited = Array.isArray(visited)
-      ? Array.from(
-          new Set(
-            visited.filter(
-              (n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= maxQ
-            )
-          )
-        )
-      : JSON.parse(attempt.visited_json || '[1]');
+    const { cleanResponses, cleanMarked, cleanVisited, cleanCurrentPosition } =
+      sanitizeAttemptProgressInput(req.body ?? {}, attempt);
 
     db.prepare(
       `
       UPDATE attempts
-      SET responses_json = ?, marked_json = ?, visited_json = ?
-      WHERE id = ? AND status = 'in_progress'
+      SET responses_json = ?, marked_json = ?, visited_json = ?, current_position = ?
+      WHERE id = ? AND status = 'in_progress' AND is_paused = 0
       `
     ).run(
       JSON.stringify(cleanResponses),
       JSON.stringify(cleanMarked),
       JSON.stringify(cleanVisited),
+      cleanCurrentPosition,
       attempt.id
     );
 
@@ -379,6 +424,63 @@ app.patch('/api/attempts/:attemptId/progress', (req: Request, res: Response) => 
     res.json({ ok: true, remainingSeconds });
   } catch (err) {
     res.status(500).json({ error: 'Failed to save quiz progress.' });
+  }
+});
+
+app.post('/api/attempts/:attemptId/pause', (req: Request, res: Response) => {
+  try {
+    const attemptId = String(req.params.attemptId || '').trim();
+    const attempt = db
+      .prepare(`SELECT * FROM attempts WHERE id = ?`)
+      .get(attemptId) as AttemptDbRow | undefined;
+
+    if (!attempt) {
+      res.status(404).json({ error: 'Quiz attempt not found.' });
+      return;
+    }
+
+    if (attempt.status === 'submitted') {
+      res.status(409).json({ error: 'Attempt has already been submitted.' });
+      return;
+    }
+
+    const remainingSeconds =
+      attempt.is_paused === 1 && typeof attempt.paused_remaining_seconds === 'number'
+        ? Math.max(1, attempt.paused_remaining_seconds)
+        : Math.max(1, Math.floor((new Date(attempt.expires_at).getTime() - Date.now()) / 1000));
+
+    const { cleanResponses, cleanMarked, cleanVisited, cleanCurrentPosition } =
+      sanitizeAttemptProgressInput(req.body ?? {}, attempt);
+
+    db.prepare(
+      `
+      UPDATE attempts
+      SET
+        responses_json = ?,
+        marked_json = ?,
+        visited_json = ?,
+        current_position = ?,
+        is_paused = 1,
+        paused_remaining_seconds = ?
+      WHERE id = ? AND status = 'in_progress'
+      `
+    ).run(
+      JSON.stringify(cleanResponses),
+      JSON.stringify(cleanMarked),
+      JSON.stringify(cleanVisited),
+      cleanCurrentPosition,
+      remainingSeconds,
+      attempt.id
+    );
+
+    res.json({
+      ok: true,
+      attemptId: attempt.id,
+      remainingSeconds,
+      currentPosition: cleanCurrentPosition,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to pause quiz attempt.' });
   }
 });
 

@@ -11,10 +11,12 @@ import type {
   ActiveAttemptResponse,
   AttemptResult,
   ChapterSummary,
+  PausedAttemptSummary,
   StudentRegistrationData,
 } from './types/quiz';
 
 const SESSION_ATTEMPT_KEY = 'bseb_active_attempt_id';
+const PAUSED_ATTEMPT_KEY = 'bseb_paused_attempt_summary';
 
 export default function App() {
   const [route, setRoute] = useState<ActiveRoute>('home');
@@ -35,6 +37,8 @@ export default function App() {
   const [activeAttempt, setActiveAttempt] = useState<ActiveAttemptResponse | null>(null);
   const [completedResult, setCompletedResult] = useState<AttemptResult | null>(null);
   const [resumeAttemptId, setResumeAttemptId] = useState<string | null>(null);
+  const [pausedSummary, setPausedSummary] = useState<PausedAttemptSummary | null>(null);
+  const [resumeError, setResumeError] = useState<string | null>(null);
 
   const loadChapters = useCallback(async () => {
     setLoadingChapters(true);
@@ -66,26 +70,39 @@ export default function App() {
   };
 
   const restoreAttemptById = useCallback(async (attemptId: string) => {
+    setResumeError(null);
     try {
       const data = await fetchAttempt(attemptId);
       if (data.status === 'submitted' && 'result' in data) {
         setCompletedResult(data.result);
         setActiveAttempt(null);
         setResumeAttemptId(null);
+        setPausedSummary(null);
         sessionStorage.removeItem(SESSION_ATTEMPT_KEY);
+        localStorage.removeItem(PAUSED_ATTEMPT_KEY);
         setRoute('result');
         syncUrlAttempt(data.result.attemptId);
       } else if ('questions' in data) {
         setActiveAttempt(data);
         setCompletedResult(null);
         setResumeAttemptId(null);
+        setPausedSummary(null);
         sessionStorage.setItem(SESSION_ATTEMPT_KEY, data.attemptId);
+        localStorage.removeItem(PAUSED_ATTEMPT_KEY);
         setRoute('exam');
         syncUrlAttempt(data.attemptId);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       }
-    } catch {
-      sessionStorage.removeItem(SESSION_ATTEMPT_KEY);
-      setResumeAttemptId(null);
+    } catch (err) {
+      setResumeError(
+        err instanceof Error
+          ? err.message
+          : 'Attempt ID not found. Please check your Attempt ID and try again.'
+      );
+      if (attemptId === sessionStorage.getItem(SESSION_ATTEMPT_KEY)) {
+        sessionStorage.removeItem(SESSION_ATTEMPT_KEY);
+        setResumeAttemptId(null);
+      }
       syncUrlAttempt(null);
     }
   }, []);
@@ -94,11 +111,32 @@ export default function App() {
     void loadChapters();
   }, [loadChapters]);
 
-  // Restore active exam or submitted result seamlessly on page refresh
+  // Restore active exam, paused exam banner, submitted result, or private admin route on load
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const urlAttempt = params.get('attempt');
     const savedAttempt = sessionStorage.getItem(SESSION_ATTEMPT_KEY);
+    const savedPausedRaw = localStorage.getItem(PAUSED_ATTEMPT_KEY);
+    const isAdminUrl =
+      params.get('admin') === '1' ||
+      window.location.hash === '#admin' ||
+      window.location.pathname === '/admin';
+
+    if (isAdminUrl) {
+      setRoute('admin');
+      return;
+    }
+
+    if (savedPausedRaw) {
+      try {
+        const parsed = JSON.parse(savedPausedRaw) as PausedAttemptSummary;
+        if (parsed && parsed.attemptId) {
+          setPausedSummary(parsed);
+        }
+      } catch {
+        localStorage.removeItem(PAUSED_ATTEMPT_KEY);
+      }
+    }
 
     if (urlAttempt) {
       void restoreAttemptById(urlAttempt);
@@ -146,9 +184,22 @@ export default function App() {
     setActiveAttempt(null);
     setCompletedResult(result);
     setResumeAttemptId(null);
+    setPausedSummary(null);
     sessionStorage.removeItem(SESSION_ATTEMPT_KEY);
+    localStorage.removeItem(PAUSED_ATTEMPT_KEY);
     syncUrlAttempt(result.attemptId);
     setRoute('result');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleExamPaused = (summary: PausedAttemptSummary) => {
+    setActiveAttempt(null);
+    setPausedSummary(summary);
+    setResumeAttemptId(summary.attemptId);
+    sessionStorage.removeItem(SESSION_ATTEMPT_KEY);
+    localStorage.setItem(PAUSED_ATTEMPT_KEY, JSON.stringify(summary));
+    syncUrlAttempt(null);
+    setRoute('home');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -205,6 +256,8 @@ export default function App() {
           loading={loadingChapters}
           error={chaptersError}
           resumeAttemptId={resumeAttemptId}
+          pausedSummary={pausedSummary}
+          resumeError={resumeError}
           onSelectChapter={(ch) => {
             setStartError(null);
             setPendingChapter(ch);
@@ -212,13 +265,19 @@ export default function App() {
           onResumeAttempt={(id) => void restoreAttemptById(id)}
           onDismissResume={() => {
             sessionStorage.removeItem(SESSION_ATTEMPT_KEY);
+            localStorage.removeItem(PAUSED_ATTEMPT_KEY);
             setResumeAttemptId(null);
+            setPausedSummary(null);
           }}
         />
       )}
 
       {route === 'exam' && activeAttempt && (
-        <ExamInterface attempt={activeAttempt} onSubmitted={handleExamSubmitted} />
+        <ExamInterface
+          attempt={activeAttempt}
+          onSubmitted={handleExamSubmitted}
+          onPaused={handleExamPaused}
+        />
       )}
 
       {route === 'result' && completedResult && (

@@ -7,16 +7,18 @@ import {
   Clock,
   Eraser,
   LayoutGrid,
+  PauseCircle,
   Send,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { saveAttemptProgress, submitQuizAttempt } from '../lib/api';
-import type { ActiveAttemptResponse, AttemptResult } from '../types/quiz';
+import { pauseQuizAttempt, saveAttemptProgress, submitQuizAttempt } from '../lib/api';
+import type { ActiveAttemptResponse, AttemptResult, PausedAttemptSummary } from '../types/quiz';
 
 interface ExamInterfaceProps {
   attempt: ActiveAttemptResponse;
   onSubmitted: (result: AttemptResult) => void;
+  onPaused: (summary: PausedAttemptSummary) => void;
 }
 
 const OPTION_LABELS = ['A', 'B', 'C', 'D'];
@@ -32,8 +34,11 @@ function formatTimer(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-export function ExamInterface({ attempt, onSubmitted }: ExamInterfaceProps) {
-  const [currentIndex, setCurrentIndex] = useState(0); // 0-based index into attempt.questions
+export function ExamInterface({ attempt, onSubmitted, onPaused }: ExamInterfaceProps) {
+  const [currentIndex, setCurrentIndex] = useState(() => {
+    const pos = attempt.currentPosition || 1;
+    return Math.min(Math.max(0, attempt.questions.length - 1), Math.max(0, pos - 1));
+  }); // 0-based index into attempt.questions
   const [responses, setResponses] = useState<Record<number, number>>(() => ({
     ...attempt.responses,
   }));
@@ -42,13 +47,16 @@ export function ExamInterface({ attempt, onSubmitted }: ExamInterfaceProps) {
   );
   const [visited, setVisited] = useState<Set<number>>(() => {
     const initial = new Set(attempt.visited);
-    initial.add(1);
+    initial.add(attempt.currentPosition || 1);
     return initial;
   });
 
   const [remainingSeconds, setRemainingSeconds] = useState<number>(attempt.remainingSeconds);
   const [paletteOpenMobile, setPaletteOpenMobile] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [pauseConfirmOpen, setPauseConfirmOpen] = useState(false);
+  const [pausing, setPausing] = useState(false);
+  const [pauseError, setPauseError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
@@ -58,13 +66,15 @@ export function ExamInterface({ attempt, onSubmitted }: ExamInterfaceProps) {
   const markedRef = useRef(markedForReview);
   const visitedRef = useRef(visited);
 
-  responsesRef.current = responses;
-  markedRef.current = markedForReview;
-  visitedRef.current = visited;
-
   const totalQuestions = attempt.questions.length;
   const currentQuestion = attempt.questions[currentIndex];
   const currentPosition = currentQuestion?.position ?? currentIndex + 1;
+  const currentPositionRef = useRef(currentPosition);
+
+  responsesRef.current = responses;
+  markedRef.current = markedForReview;
+  visitedRef.current = visited;
+  currentPositionRef.current = currentPosition;
 
   const persistProgress = useCallback(async () => {
     if (submittedLockRef.current) return;
@@ -73,12 +83,42 @@ export function ExamInterface({ attempt, onSubmitted }: ExamInterfaceProps) {
         responses: responsesRef.current,
         markedForReview: Array.from(markedRef.current),
         visited: Array.from(visitedRef.current),
+        currentPosition: currentPositionRef.current,
       });
       setSyncNotice(null);
     } catch {
       setSyncNotice('Reconnecting to save responses...');
     }
   }, [attempt.attemptId]);
+
+  const handlePauseAndExit = useCallback(async () => {
+    if (submittedLockRef.current) return;
+    submittedLockRef.current = true;
+    setPausing(true);
+    setPauseError(null);
+    try {
+      const res = await pauseQuizAttempt(attempt.attemptId, {
+        responses: responsesRef.current,
+        markedForReview: Array.from(markedRef.current),
+        visited: Array.from(visitedRef.current),
+        currentPosition: currentPositionRef.current,
+      });
+      onPaused({
+        attemptId: attempt.attemptId,
+        chapterNumber: attempt.chapter.chapterNumber,
+        chapterTitleEn: attempt.chapter.titleEn,
+        chapterTitleHi: attempt.chapter.titleHi,
+        currentPosition: res.currentPosition,
+        totalQuestions,
+        answeredCount: Object.keys(responsesRef.current).length,
+        remainingSeconds: res.remainingSeconds,
+      });
+    } catch (err) {
+      submittedLockRef.current = false;
+      setPausing(false);
+      setPauseError(err instanceof Error ? err.message : 'Unable to pause exam. Please try again.');
+    }
+  }, [attempt, onPaused, totalQuestions]);
 
   const handleFinalSubmit = useCallback(async () => {
     if (submittedLockRef.current) return;
@@ -100,6 +140,7 @@ export function ExamInterface({ attempt, onSubmitted }: ExamInterfaceProps) {
     const expiresMs = new Date(attempt.expiresAt).getTime();
 
     const tick = () => {
+      if (submittedLockRef.current) return;
       const left = Math.max(0, Math.floor((expiresMs - Date.now()) / 1000));
       setRemainingSeconds(left);
       if (left <= 0 && !submittedLockRef.current) {
@@ -112,13 +153,13 @@ export function ExamInterface({ attempt, onSubmitted }: ExamInterfaceProps) {
     return () => window.clearInterval(timer);
   }, [attempt.expiresAt, handleFinalSubmit]);
 
-  // Periodic background auto-save every 12 seconds + on response/review change
+  // Auto-save on answer, mark, or question navigation
   useEffect(() => {
     const debounce = window.setTimeout(() => {
       void persistProgress();
     }, 600);
     return () => window.clearTimeout(debounce);
-  }, [responses, markedForReview, visited, persistProgress]);
+  }, [responses, markedForReview, visited, currentPosition, persistProgress]);
 
   const jumpToQuestion = (idx: number) => {
     if (idx < 0 || idx >= totalQuestions) return;
@@ -312,8 +353,21 @@ export function ExamInterface({ attempt, onSubmitted }: ExamInterfaceProps) {
 
             <button
               type="button"
+              onClick={() => {
+                setPauseError(null);
+                setPauseConfirmOpen(true);
+              }}
+              disabled={submitting || pausing}
+              className="hidden items-center gap-1.5 rounded-lg border border-amber-300/70 bg-amber-400/15 px-3.5 py-1.5 text-sm font-semibold text-amber-100 transition-colors hover:bg-amber-400/25 sm:inline-flex"
+            >
+              <PauseCircle className="h-4 w-4" />
+              <span>Pause &amp; Exit</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setConfirmOpen(true)}
-              disabled={submitting}
+              disabled={submitting || pausing}
               className="hidden items-center gap-1.5 rounded-lg bg-[#15803D] px-4 py-1.5 text-sm font-semibold text-white transition-colors hover:bg-[#166534] sm:inline-flex"
             >
               <Send className="h-4 w-4" />
@@ -441,6 +495,19 @@ export function ExamInterface({ attempt, onSubmitted }: ExamInterfaceProps) {
                   >
                     <Eraser className="h-4 w-4" />
                     <span>Clear Response</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPauseError(null);
+                      setPauseConfirmOpen(true);
+                    }}
+                    disabled={submitting || pausing}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-950 transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-45 sm:text-sm"
+                  >
+                    <PauseCircle className="h-4 w-4 text-amber-700" />
+                    <span>Pause &amp; Exit / रोकें और बाहर जाएँ</span>
                   </button>
                 </div>
 
@@ -576,6 +643,82 @@ export function ExamInterface({ attempt, onSubmitted }: ExamInterfaceProps) {
                 >
                   <Send className="h-4 w-4" />
                   <span>{submitting ? 'Submitting...' : 'Yes, Final Submit'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Pause & Exit Confirmation Modal */}
+      {pauseConfirmOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#0A1D36]/75 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="my-auto w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center gap-3 border-b border-slate-200 bg-[#0F294A] px-6 py-4 text-white">
+              <PauseCircle className="h-5 w-5 text-amber-300" />
+              <h2 className="text-base font-bold">Pause &amp; Exit / परीक्षा रोकें और बाहर जाएँ</h2>
+            </div>
+
+            <div className="space-y-4 px-6 py-5">
+              <p className="text-sm leading-relaxed text-slate-700">
+                Your countdown timer will be paused and all your saved answers will remain safe. You
+                can restart right from <strong>Question {currentPosition}</strong> whenever you
+                return.
+              </p>
+
+              <div className="grid grid-cols-3 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-center">
+                <div>
+                  <div className="tabular-nums text-lg font-bold text-[#0F294A]">
+                    Q{currentPosition}
+                  </div>
+                  <div className="text-[11px] font-medium text-slate-600">Current Q</div>
+                </div>
+                <div>
+                  <div className="tabular-nums text-lg font-bold text-[#15803D]">
+                    {summaryCounts.totalAnswered}
+                  </div>
+                  <div className="text-[11px] font-medium text-slate-600">Answered</div>
+                </div>
+                <div>
+                  <div className="tabular-nums text-lg font-bold text-amber-700">
+                    {formatTimer(remainingSeconds)}
+                  </div>
+                  <div className="text-[11px] font-medium text-slate-600">Time Left</div>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-blue-200 bg-[#EBF4FF]/70 px-3.5 py-2 text-xs text-[#0F294A]">
+                Save your Attempt ID:{' '}
+                <strong className="font-mono">{attempt.attemptId}</strong>
+              </div>
+
+              {pauseError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                  {pauseError}
+                </div>
+              )}
+
+              <div className="flex flex-col-reverse gap-2.5 pt-1 sm:flex-row sm:items-center sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => setPauseConfirmOpen(false)}
+                  disabled={pausing}
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Continue Exam
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handlePauseAndExit()}
+                  disabled={pausing}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-amber-600 px-5 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-60"
+                >
+                  <PauseCircle className="h-4 w-4" />
+                  <span>{pausing ? 'Saving & Pausing...' : 'Pause & Exit'}</span>
                 </button>
               </div>
             </div>

@@ -1,4 +1,4 @@
-import { BookOpen, Code2, Menu, ShieldCheck, X } from 'lucide-react';
+import { BookOpen, Menu, X } from 'lucide-react';
 import { useState } from 'react';
 
 export type ActiveRoute = 'home' | 'exam' | 'result' | 'admin' | 'embed';
@@ -60,30 +60,6 @@ export function Navbar({
           >
             Exam Rules
           </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('embed')}
-            className={`flex items-center gap-1.5 text-sm font-medium transition-colors ${
-              activeRoute === 'embed'
-                ? 'text-[#0F294A] underline decoration-[#15803D] decoration-2 underline-offset-8'
-                : 'text-slate-600 hover:text-[#0F294A]'
-            }`}
-          >
-            <Code2 className="h-4 w-4" />
-            WordPress
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('admin')}
-            className={`flex items-center gap-1.5 text-sm font-medium transition-colors ${
-              activeRoute === 'admin'
-                ? 'text-[#0F294A] underline decoration-[#15803D] decoration-2 underline-offset-8'
-                : 'text-slate-600 hover:text-[#0F294A]'
-            }`}
-          >
-            <ShieldCheck className="h-4 w-4" />
-            Admin
-          </button>
         </nav>
 
         {/* Zone 3: Single Primary CTA */}
@@ -124,20 +100,6 @@ export function Navbar({
               className="rounded-lg px-3 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-[#EBF4FF]"
             >
               Exam Rules / परीक्षा नियम
-            </button>
-            <button
-              type="button"
-              onClick={() => handleLink(() => onNavigate('embed'))}
-              className="rounded-lg px-3 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-[#EBF4FF]"
-            >
-              WordPress Embed Guide
-            </button>
-            <button
-              type="button"
-              onClick={() => handleLink(() => onNavigate('admin'))}
-              className="rounded-lg px-3 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-[#EBF4FF]"
-            >
-              Admin Dashboard
             </button>
           </div>
         </div>

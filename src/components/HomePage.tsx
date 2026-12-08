@@ -5,18 +5,21 @@ import {
   CheckCircle2,
   Clock,
   FileText,
+  PlayCircle,
   RotateCcw,
   Search,
   ShieldAlert,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import type { ChapterSummary } from '../types/quiz';
+import { useMemo, useState, type FormEvent } from 'react';
+import type { ChapterSummary, PausedAttemptSummary } from '../types/quiz';
 
 interface HomePageProps {
   chapters: ChapterSummary[];
   loading: boolean;
   error: string | null;
   resumeAttemptId: string | null;
+  pausedSummary: PausedAttemptSummary | null;
+  resumeError: string | null;
   onSelectChapter: (chapter: ChapterSummary) => void;
   onResumeAttempt: (attemptId: string) => void;
   onDismissResume: () => void;
@@ -31,17 +34,27 @@ const UNIT_FILTERS = [
   { id: 'Unit X', labelEn: 'Unit X · Ecology', labelHi: 'पारिस्थितिकी' },
 ];
 
+function formatRemainingClock(seconds: number): string {
+  const safe = Math.max(0, seconds);
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 export function HomePage({
   chapters,
   loading,
   error,
   resumeAttemptId,
+  pausedSummary,
+  resumeError,
   onSelectChapter,
   onResumeAttempt,
   onDismissResume,
 }: HomePageProps) {
   const [selectedUnit, setSelectedUnit] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [manualAttemptId, setManualAttemptId] = useState('');
 
   const filteredChapters = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -63,32 +76,64 @@ export function HomePage({
     [chapters]
   );
 
+  const activeResumeId = pausedSummary?.attemptId || resumeAttemptId;
+
+  const handleManualResume = (e: FormEvent) => {
+    e.preventDefault();
+    const cleaned = manualAttemptId.trim().toUpperCase();
+    if (!cleaned) return;
+    onResumeAttempt(cleaned);
+  };
+
   return (
     <main className="pb-20">
-      {/* Resume Active Exam Banner */}
-      {resumeAttemptId && (
-        <div className="border-b border-amber-200 bg-amber-50">
-          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
-            <div className="flex items-center gap-2.5 text-sm text-amber-950">
-              <RotateCcw className="h-4 w-4 shrink-0 text-amber-700" />
-              <span>
-                You have an in-progress examination session (
-                <strong className="font-mono">{resumeAttemptId}</strong>). Your timer and saved
-                responses are preserved.
-              </span>
+      {/* Resume Paused / In-Progress Exam Banner */}
+      {activeResumeId && (
+        <div className="border-b border-amber-300 bg-amber-50">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6 lg:px-8">
+            <div className="flex items-start gap-2.5 text-sm text-amber-950">
+              <RotateCcw className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+              <div>
+                {pausedSummary ? (
+                  <>
+                    <p className="font-semibold">
+                      Paused Quiz Ready to Resume / रुकी हुई परीक्षा वहीं से शुरू करें —{' '}
+                      <span className="font-hindi">
+                        Ch {pausedSummary.chapterNumber}: {pausedSummary.chapterTitleHi}
+                      </span>
+                    </p>
+                    <p className="tabular-nums mt-0.5 text-xs text-amber-900">
+                      Attempt ID: <strong className="font-mono">{pausedSummary.attemptId}</strong> ·
+                      Stopped at <strong>Q{pausedSummary.currentPosition}</strong> · Answered{' '}
+                      <strong>
+                        {pausedSummary.answeredCount}/{pausedSummary.totalQuestions}
+                      </strong>{' '}
+                      · Time Left:{' '}
+                      <strong>{formatRemainingClock(pausedSummary.remainingSeconds)}</strong>
+                    </p>
+                  </>
+                ) : (
+                  <span>
+                    You have a saved quiz session (
+                    <strong className="font-mono">{activeResumeId}</strong>). Your timer and
+                    responses are preserved.
+                  </span>
+                )}
+              </div>
             </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => onResumeAttempt(resumeAttemptId)}
-                className="rounded-lg bg-[#0F294A] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#163A66]"
+                onClick={() => onResumeAttempt(activeResumeId)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#166534]"
               >
-                Resume Exam
+                <PlayCircle className="h-4 w-4" />
+                <span>Resume Quiz / वहीं से शुरू करें</span>
               </button>
               <button
                 type="button"
                 onClick={onDismissResume}
-                className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
+                className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-medium text-amber-900 hover:bg-amber-100"
               >
                 Dismiss
               </button>
@@ -96,6 +141,35 @@ export function HomePage({
           </div>
         </div>
       )}
+
+      {/* Quick Resume by Attempt ID Bar */}
+      <div className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6 lg:px-8">
+          <p className="text-xs font-medium text-slate-600">
+            Have a paused Attempt ID? Enter it to resume from where you left off:
+          </p>
+          <form onSubmit={handleManualResume} className="flex items-center gap-2">
+            <input
+              type="text"
+              value={manualAttemptId}
+              onChange={(e) => setManualAttemptId(e.target.value)}
+              placeholder="e.g. BSEB12-CH11-AF6D3519"
+              className="w-52 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-[#0F294A] placeholder:text-slate-400 focus:border-[#0F294A] focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="rounded-lg bg-[#0F294A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#163A66]"
+            >
+              Resume
+            </button>
+          </form>
+        </div>
+        {resumeError && (
+          <div className="mx-auto max-w-7xl px-4 pb-2.5 text-xs font-medium text-red-700 sm:px-6 lg:px-8">
+            {resumeError}
+          </div>
+        )}
+      </div>
 
       {/* Institutional Split Hero Banner */}
       <section className="border-b border-slate-200 bg-[#0F294A] text-white">
