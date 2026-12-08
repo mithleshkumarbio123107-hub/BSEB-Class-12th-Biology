@@ -1,0 +1,276 @@
+import { useCallback, useEffect, useState } from 'react';
+import { AdminDashboard } from './components/AdminDashboard';
+import { ExamInterface } from './components/ExamInterface';
+import { HomePage } from './components/HomePage';
+import { Navbar, type ActiveRoute } from './components/Navbar';
+import { RegistrationModal } from './components/RegistrationModal';
+import { ResultMarksheet } from './components/ResultMarksheet';
+import { WordPressEmbedGuide } from './components/WordPressEmbedGuide';
+import { fetchAttempt, fetchChapters, startQuizAttempt } from './lib/api';
+import type {
+  ActiveAttemptResponse,
+  AttemptResult,
+  ChapterSummary,
+  StudentRegistrationData,
+} from './types/quiz';
+
+const SESSION_ATTEMPT_KEY = 'bseb_active_attempt_id';
+
+export default function App() {
+  const [route, setRoute] = useState<ActiveRoute>('home');
+  const [chapters, setChapters] = useState<ChapterSummary[]>([]);
+  const [loadingChapters, setLoadingChapters] = useState(true);
+  const [chaptersError, setChaptersError] = useState<string | null>(null);
+
+  const [pendingChapter, setPendingChapter] = useState<ChapterSummary | null>(null);
+  const [startingExam, setStartingExam] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
+
+  const [lastStudentInfo, setLastStudentInfo] = useState<StudentRegistrationData>({
+    studentName: '',
+    instituteName: '',
+    className: 'Class 12',
+  });
+
+  const [activeAttempt, setActiveAttempt] = useState<ActiveAttemptResponse | null>(null);
+  const [completedResult, setCompletedResult] = useState<AttemptResult | null>(null);
+  const [resumeAttemptId, setResumeAttemptId] = useState<string | null>(null);
+
+  const loadChapters = useCallback(async () => {
+    setLoadingChapters(true);
+    setChaptersError(null);
+    try {
+      const list = await fetchChapters();
+      setChapters(list);
+    } catch (err) {
+      setChaptersError(
+        err instanceof Error ? err.message : 'Unable to load chapters. Please refresh.'
+      );
+    } finally {
+      setLoadingChapters(false);
+    }
+  }, []);
+
+  const syncUrlAttempt = (attemptId: string | null) => {
+    try {
+      const url = new URL(window.location.href);
+      if (attemptId) {
+        url.searchParams.set('attempt', attemptId);
+      } else {
+        url.searchParams.delete('attempt');
+      }
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // ignore in restricted iframe contexts
+    }
+  };
+
+  const restoreAttemptById = useCallback(async (attemptId: string) => {
+    try {
+      const data = await fetchAttempt(attemptId);
+      if (data.status === 'submitted' && 'result' in data) {
+        setCompletedResult(data.result);
+        setActiveAttempt(null);
+        setResumeAttemptId(null);
+        sessionStorage.removeItem(SESSION_ATTEMPT_KEY);
+        setRoute('result');
+        syncUrlAttempt(data.result.attemptId);
+      } else if ('questions' in data) {
+        setActiveAttempt(data);
+        setCompletedResult(null);
+        setResumeAttemptId(null);
+        sessionStorage.setItem(SESSION_ATTEMPT_KEY, data.attemptId);
+        setRoute('exam');
+        syncUrlAttempt(data.attemptId);
+      }
+    } catch {
+      sessionStorage.removeItem(SESSION_ATTEMPT_KEY);
+      setResumeAttemptId(null);
+      syncUrlAttempt(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadChapters();
+  }, [loadChapters]);
+
+  // Restore active exam or submitted result seamlessly on page refresh
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const urlAttempt = params.get('attempt');
+    const savedAttempt = sessionStorage.getItem(SESSION_ATTEMPT_KEY);
+
+    if (urlAttempt) {
+      void restoreAttemptById(urlAttempt);
+    } else if (savedAttempt) {
+      setResumeAttemptId(savedAttempt);
+    }
+  }, [restoreAttemptById]);
+
+  // Responsive WordPress iframe height synchronization
+  useEffect(() => {
+    if (window.parent === window) return;
+    const notifyParent = () => {
+      const height = document.documentElement.scrollHeight;
+      window.parent.postMessage({ type: 'bseb-quiz-resize', height }, '*');
+    };
+    notifyParent();
+    const observer = new ResizeObserver(notifyParent);
+    observer.observe(document.body);
+    return () => observer.disconnect();
+  }, [route]);
+
+  const handleRegistrationSubmit = async (student: StudentRegistrationData) => {
+    if (!pendingChapter) return;
+    setStartingExam(true);
+    setStartError(null);
+    try {
+      const attempt = await startQuizAttempt(pendingChapter.id, student);
+      setLastStudentInfo(student);
+      setPendingChapter(null);
+      setActiveAttempt(attempt);
+      setCompletedResult(null);
+      setResumeAttemptId(null);
+      sessionStorage.setItem(SESSION_ATTEMPT_KEY, attempt.attemptId);
+      syncUrlAttempt(attempt.attemptId);
+      setRoute('exam');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err) {
+      setStartError(err instanceof Error ? err.message : 'Unable to start quiz.');
+    } finally {
+      setStartingExam(false);
+    }
+  };
+
+  const handleExamSubmitted = (result: AttemptResult) => {
+    setActiveAttempt(null);
+    setCompletedResult(result);
+    setResumeAttemptId(null);
+    sessionStorage.removeItem(SESSION_ATTEMPT_KEY);
+    syncUrlAttempt(result.attemptId);
+    setRoute('result');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleNavigate = (nextRoute: ActiveRoute) => {
+    if (route === 'exam' && nextRoute !== 'exam') {
+      // Save active attempt ID for easy resume banner if navigating away
+      if (activeAttempt) {
+        setResumeAttemptId(activeAttempt.attemptId);
+      }
+    }
+    if (nextRoute === 'home') {
+      syncUrlAttempt(null);
+    }
+    setRoute(nextRoute);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleJumpToChapters = () => {
+    if (route !== 'home') {
+      handleNavigate('home');
+      window.setTimeout(() => {
+        document.getElementById('chapter-selection')?.scrollIntoView({ behavior: 'smooth' });
+      }, 100);
+    } else {
+      document.getElementById('chapter-selection')?.scrollIntoView({ behavior: 'smooth' });
+    }
+  };
+
+  const handleJumpToRules = () => {
+    if (route !== 'home') {
+      handleNavigate('home');
+      window.setTimeout(() => {
+        document.getElementById('exam-rules')?.scrollIntoView({ behavior: 'smooth' });
+      }, 100);
+    } else {
+      document.getElementById('exam-rules')?.scrollIntoView({ behavior: 'smooth' });
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F6F9FC] text-[#0F294A]">
+      {route !== 'exam' && (
+        <Navbar
+          activeRoute={route}
+          onNavigate={handleNavigate}
+          onJumpToChapters={handleJumpToChapters}
+          onJumpToRules={handleJumpToRules}
+        />
+      )}
+
+      {route === 'home' && (
+        <HomePage
+          chapters={chapters}
+          loading={loadingChapters}
+          error={chaptersError}
+          resumeAttemptId={resumeAttemptId}
+          onSelectChapter={(ch) => {
+            setStartError(null);
+            setPendingChapter(ch);
+          }}
+          onResumeAttempt={(id) => void restoreAttemptById(id)}
+          onDismissResume={() => {
+            sessionStorage.removeItem(SESSION_ATTEMPT_KEY);
+            setResumeAttemptId(null);
+          }}
+        />
+      )}
+
+      {route === 'exam' && activeAttempt && (
+        <ExamInterface attempt={activeAttempt} onSubmitted={handleExamSubmitted} />
+      )}
+
+      {route === 'result' && completedResult && (
+        <ResultMarksheet
+          result={completedResult}
+          onTakeAnotherQuiz={() => {
+            const sameCh = chapters.find((c) => c.id === completedResult.chapterId);
+            syncUrlAttempt(null);
+            setRoute('home');
+            if (sameCh) {
+              setStartError(null);
+              setPendingChapter(sameCh);
+            }
+          }}
+          onBackToChapters={() => {
+            syncUrlAttempt(null);
+            setRoute('home');
+            window.setTimeout(() => {
+              document.getElementById('chapter-selection')?.scrollIntoView({ behavior: 'smooth' });
+            }, 80);
+          }}
+        />
+      )}
+
+      {route === 'admin' && (
+        <AdminDashboard chapters={chapters} onChaptersChanged={() => void loadChapters()} />
+      )}
+
+      {route === 'embed' && <WordPressEmbedGuide />}
+
+      {/* Mandatory Student Registration Modal */}
+      {pendingChapter && (
+        <RegistrationModal
+          chapter={pendingChapter}
+          initialStudent={lastStudentInfo}
+          submitting={startingExam}
+          serverError={startError}
+          onClose={() => setPendingChapter(null)}
+          onSubmit={(student) => void handleRegistrationSubmit(student)}
+        />
+      )}
+
+      {route !== 'exam' && (
+        <footer className="no-print border-t border-slate-200 bg-white">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-6 text-xs text-slate-500 sm:px-6 lg:px-8">
+            <p className="font-medium text-[#0F294A]">
+              BSEB Class 12 Biology Online Test Series · बिहार विद्यालय परीक्षा समिति (NCERT Bilingual)
+            </p>
+            <p>16 Chapters · 100 Randomized MCQs per Chapter · A4 Printable Marksheet</p>
+          </div>
+        </footer>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,6 @@
+{
+  "name": "BSEB Class 12 Biology Online Test Series",
+  "description": "Bilingual (Hindi & English) NCERT Class 12 Biology MCQ Online Quiz Platform for Bihar School Examination Board (BSEB) students with chapter-wise 100-question mock tests, randomized exams, printable A4 marksheets, and admin management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
