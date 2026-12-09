@@ -234,6 +234,10 @@ export function HomePage({
               <img
                 src="/src/assets/images/hero_biology_bseb_1796744092367.jpg"
                 alt="Class 12 Biology Plant Cell and DNA Double Helix Scientific Illustration"
+                width={800}
+                height={500}
+                decoding="async"
+                fetchPriority="high"
                 referrerPolicy="no-referrer"
                 className="aspect-[16/10] w-full object-cover"
               />
@@ -284,7 +288,7 @@ export function HomePage({
                 key={unit.id}
                 type="button"
                 onClick={() => setSelectedUnit(unit.id)}
-                className={`shrink-0 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors sm:text-sm ${
+                className={`touch-manipulation shrink-0 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors sm:text-sm ${
                   active
                     ? 'border-[#0F294A] bg-[#0F294A] text-white'
                     : 'border-slate-200 bg-white text-slate-700 hover:border-[#0F294A]/40 hover:bg-[#EBF4FF]/60'
@@ -375,7 +379,7 @@ export function HomePage({
                   type="button"
                   onClick={() => onSelectChapter(ch)}
                   disabled={ch.questionCount === 0}
-                  className="mt-6 flex w-full items-center justify-center gap-2 rounded-lg bg-[#0F294A] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#163A66] disabled:cursor-not-allowed disabled:bg-slate-300"
+                  className="touch-manipulation mt-6 flex w-full items-center justify-center gap-2 rounded-lg bg-[#0F294A] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#163A66] disabled:cursor-not-allowed disabled:bg-slate-300"
                 >
                   <span>Start Quiz / क्विज़ शुरू करें</span>
                   <ArrowRight className="h-4 w-4" />

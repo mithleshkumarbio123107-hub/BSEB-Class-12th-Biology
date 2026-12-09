@@ -1,4 +1,3 @@
-import { jsPDF } from 'jspdf';
 import type { AttemptResult } from '../types/quiz';
 
 export function formatTimeTaken(totalSeconds: number): string {
@@ -22,8 +21,10 @@ export function formatSubmittedDateTime(iso: string): string {
 
 /**
  * Generates an official A4 PDF marksheet for direct download.
+ * Dynamically imports jsPDF on demand to keep initial page load ultra-light.
  */
-export function downloadResultPdf(result: AttemptResult): void {
+export async function downloadResultPdf(result: AttemptResult): Promise<void> {
+  const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',

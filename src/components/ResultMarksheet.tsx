@@ -1,11 +1,13 @@
 import {
   ArrowLeft,
   CheckCircle2,
+  Cloud,
   Download,
   Printer,
   RotateCw,
   XCircle,
 } from 'lucide-react';
+import { useState } from 'react';
 import {
   downloadResultPdf,
   formatSubmittedDateTime,
@@ -29,34 +31,81 @@ export function ResultMarksheet({
   onCloseAdminPreview,
 }: ResultMarksheetProps) {
   const isPass = result.status === 'PASS';
+  const [cloudStatus, setCloudStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [cloudMessage, setCloudMessage] = useState<string | null>(null);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   const handlePrint = () => {
     window.print();
   };
 
+  const handleDownloadPdf = async () => {
+    setDownloadingPdf(true);
+    try {
+      await downloadResultPdf(result);
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  const handleSaveToCloud = async () => {
+    setCloudStatus('saving');
+    setCloudMessage(null);
+    try {
+      const fb = await import('../lib/firebase');
+      const user = fb.auth.currentUser || (await fb.signInWithGoogle());
+      await fb.saveResultToCloud(result, user);
+      setCloudStatus('saved');
+      setCloudMessage('Result saved to Firebase Cloud.');
+    } catch (err) {
+      setCloudStatus('error');
+      setCloudMessage(
+        err instanceof Error ? err.message : 'Unable to save to Firebase Cloud right now.'
+      );
+    }
+  };
+
   return (
     <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
       {/* Top Action Toolbar (Hidden in Print) */}
-      <div className="no-print mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={handlePrint}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#0F294A] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#163A66]"
-          >
-            <Printer className="h-4 w-4" />
-            <span>Print Result</span>
-          </button>
+      <div className="no-print mb-6 space-y-2 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="touch-manipulation inline-flex items-center gap-2 rounded-lg bg-[#0F294A] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#163A66]"
+            >
+              <Printer className="h-4 w-4" />
+              <span>Print Result</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => downloadResultPdf(result)}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#15803D] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#166534]"
-          >
-            <Download className="h-4 w-4" />
-            <span>Download Result as PDF</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              disabled={downloadingPdf}
+              onClick={() => void handleDownloadPdf()}
+              className="touch-manipulation inline-flex items-center gap-2 rounded-lg bg-[#15803D] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#166534] disabled:opacity-65"
+            >
+              <Download className="h-4 w-4" />
+              <span>{downloadingPdf ? 'Preparing PDF...' : 'Download Result as PDF'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleSaveToCloud()}
+              disabled={cloudStatus === 'saving' || cloudStatus === 'saved'}
+              className="inline-flex items-center gap-2 rounded-lg border border-[#1E4E86] bg-[#EBF4FF] px-4 py-2.5 text-sm font-semibold text-[#0F294A] transition-colors hover:bg-blue-100 disabled:opacity-65"
+            >
+              <Cloud className="h-4 w-4" />
+              <span>
+                {cloudStatus === 'saving'
+                  ? 'Saving...'
+                  : cloudStatus === 'saved'
+                    ? 'Saved to Cloud'
+                    : 'Save to Cloud'}
+              </span>
+            </button>
+          </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
           {isAdminPreview && onCloseAdminPreview ? (
@@ -90,6 +139,16 @@ export function ResultMarksheet({
             </>
           )}
         </div>
+        </div>
+        {cloudMessage && (
+          <p
+            className={`text-xs font-medium ${
+              cloudStatus === 'error' ? 'text-red-700' : 'text-[#15803D]'
+            }`}
+          >
+            {cloudMessage}
+          </p>
+        )}
       </div>
 
       {/* Official A4 Printable Marksheet */}

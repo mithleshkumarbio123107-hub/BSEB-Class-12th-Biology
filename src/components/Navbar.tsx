@@ -1,7 +1,7 @@
 import { BookOpen, Menu, X } from 'lucide-react';
 import { useState } from 'react';
 
-export type ActiveRoute = 'home' | 'exam' | 'result' | 'admin' | 'embed';
+export type ActiveRoute = 'home' | 'exam' | 'result' | 'admin';
 
 interface NavbarProps {
   activeRoute: ActiveRoute;

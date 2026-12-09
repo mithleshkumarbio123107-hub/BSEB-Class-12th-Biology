@@ -1,11 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AdminDashboard } from './components/AdminDashboard';
-import { ExamInterface } from './components/ExamInterface';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { HomePage } from './components/HomePage';
 import { Navbar, type ActiveRoute } from './components/Navbar';
-import { RegistrationModal } from './components/RegistrationModal';
-import { ResultMarksheet } from './components/ResultMarksheet';
-import { WordPressEmbedGuide } from './components/WordPressEmbedGuide';
 import { fetchAttempt, fetchChapters, startQuizAttempt } from './lib/api';
 import type {
   ActiveAttemptResponse,
@@ -14,6 +9,30 @@ import type {
   PausedAttemptSummary,
   StudentRegistrationData,
 } from './types/quiz';
+
+const AdminDashboard = lazy(() =>
+  import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+);
+const ExamInterface = lazy(() =>
+  import('./components/ExamInterface').then((m) => ({ default: m.ExamInterface }))
+);
+const RegistrationModal = lazy(() =>
+  import('./components/RegistrationModal').then((m) => ({ default: m.RegistrationModal }))
+);
+const ResultMarksheet = lazy(() =>
+  import('./components/ResultMarksheet').then((m) => ({ default: m.ResultMarksheet }))
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div className="flex min-h-[50vh] items-center justify-center px-4">
+      <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3.5 text-sm font-semibold text-[#0F294A] shadow-xs">
+        <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#0F294A] border-t-transparent" />
+        <span>Loading...</span>
+      </div>
+    </div>
+  );
+}
 
 const SESSION_ATTEMPT_KEY = 'bseb_active_attempt_id';
 const PAUSED_ATTEMPT_KEY = 'bseb_paused_attempt_summary';
@@ -273,51 +292,57 @@ export default function App() {
       )}
 
       {route === 'exam' && activeAttempt && (
-        <ExamInterface
-          attempt={activeAttempt}
-          onSubmitted={handleExamSubmitted}
-          onPaused={handleExamPaused}
-        />
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <ExamInterface
+            attempt={activeAttempt}
+            onSubmitted={handleExamSubmitted}
+            onPaused={handleExamPaused}
+          />
+        </Suspense>
       )}
 
       {route === 'result' && completedResult && (
-        <ResultMarksheet
-          result={completedResult}
-          onTakeAnotherQuiz={() => {
-            const sameCh = chapters.find((c) => c.id === completedResult.chapterId);
-            syncUrlAttempt(null);
-            setRoute('home');
-            if (sameCh) {
-              setStartError(null);
-              setPendingChapter(sameCh);
-            }
-          }}
-          onBackToChapters={() => {
-            syncUrlAttempt(null);
-            setRoute('home');
-            window.setTimeout(() => {
-              document.getElementById('chapter-selection')?.scrollIntoView({ behavior: 'smooth' });
-            }, 80);
-          }}
-        />
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <ResultMarksheet
+            result={completedResult}
+            onTakeAnotherQuiz={() => {
+              const sameCh = chapters.find((c) => c.id === completedResult.chapterId);
+              syncUrlAttempt(null);
+              setRoute('home');
+              if (sameCh) {
+                setStartError(null);
+                setPendingChapter(sameCh);
+              }
+            }}
+            onBackToChapters={() => {
+              syncUrlAttempt(null);
+              setRoute('home');
+              window.setTimeout(() => {
+                document.getElementById('chapter-selection')?.scrollIntoView({ behavior: 'smooth' });
+              }, 80);
+            }}
+          />
+        </Suspense>
       )}
 
       {route === 'admin' && (
-        <AdminDashboard chapters={chapters} onChaptersChanged={() => void loadChapters()} />
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <AdminDashboard chapters={chapters} onChaptersChanged={() => void loadChapters()} />
+        </Suspense>
       )}
-
-      {route === 'embed' && <WordPressEmbedGuide />}
 
       {/* Mandatory Student Registration Modal */}
       {pendingChapter && (
-        <RegistrationModal
-          chapter={pendingChapter}
-          initialStudent={lastStudentInfo}
-          submitting={startingExam}
-          serverError={startError}
-          onClose={() => setPendingChapter(null)}
-          onSubmit={(student) => void handleRegistrationSubmit(student)}
-        />
+        <Suspense fallback={null}>
+          <RegistrationModal
+            chapter={pendingChapter}
+            initialStudent={lastStudentInfo}
+            submitting={startingExam}
+            serverError={startError}
+            onClose={() => setPendingChapter(null)}
+            onSubmit={(student) => void handleRegistrationSubmit(student)}
+          />
+        </Suspense>
       )}
 
       {route !== 'exam' && (

@@ -1,0 +1,262 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized administrator registry document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "createdAt"]
+    },
+    "ChapterRecord": {
+      "title": "ChapterRecord",
+      "description": "Cloud-synced BSEB Class 12 Biology chapter metadata.",
+      "type": "object",
+      "properties": {
+        "chapterId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chapterNumber": {
+          "type": "integer"
+        },
+        "unitNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "titleEn": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "titleHi": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "questionCount": {
+          "type": "integer"
+        },
+        "totalMarks": {
+          "type": "integer"
+        },
+        "durationMinutes": {
+          "type": "integer"
+        },
+        "passingPercentage": {
+          "type": "integer"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "chapterId",
+        "chapterNumber",
+        "unitNumber",
+        "titleEn",
+        "titleHi",
+        "questionCount",
+        "totalMarks",
+        "durationMinutes",
+        "passingPercentage",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AttemptResultRecord": {
+      "title": "AttemptResultRecord",
+      "description": "Submitted student quiz marksheet saved to Cloud Firestore.",
+      "type": "object",
+      "properties": {
+        "attemptId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "instituteName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "className": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "chapterId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chapterNumber": {
+          "type": "integer"
+        },
+        "chapterTitleEn": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "chapterTitleHi": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "subjectNameEn": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "subjectNameHi": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "totalQuestions": {
+          "type": "integer"
+        },
+        "attemptedQuestions": {
+          "type": "integer"
+        },
+        "correctAnswers": {
+          "type": "integer"
+        },
+        "incorrectAnswers": {
+          "type": "integer"
+        },
+        "unattemptedQuestions": {
+          "type": "integer"
+        },
+        "totalMarks": {
+          "type": "integer"
+        },
+        "marksObtained": {
+          "type": "integer"
+        },
+        "percentage": {
+          "type": "number"
+        },
+        "passingPercentage": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PASS", "FAIL"],
+          "minLength": 4,
+          "maxLength": 4
+        },
+        "durationMinutes": {
+          "type": "integer"
+        },
+        "timeTakenSeconds": {
+          "type": "integer"
+        },
+        "startedAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "submittedAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "attemptId",
+        "ownerUid",
+        "studentName",
+        "instituteName",
+        "className",
+        "chapterId",
+        "chapterNumber",
+        "chapterTitleEn",
+        "chapterTitleHi",
+        "subjectNameEn",
+        "subjectNameHi",
+        "totalQuestions",
+        "attemptedQuestions",
+        "correctAnswers",
+        "incorrectAnswers",
+        "unattemptedQuestions",
+        "totalMarks",
+        "marksObtained",
+        "percentage",
+        "passingPercentage",
+        "status",
+        "durationMinutes",
+        "timeTakenSeconds",
+        "startedAt",
+        "submittedAt",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted administrator UIDs permitted to manage cloud chapters and view all student results."
+    },
+    "/chapters/{chapterId}": {
+      "schema": { "$ref": "#/entities/ChapterRecord" },
+      "description": "Cloud-synced BSEB Class 12 Biology chapters."
+    },
+    "/results/{attemptId}": {
+      "schema": { "$ref": "#/entities/AttemptResultRecord" },
+      "description": "Immutable submitted student marksheets scoped by ownerUid or verified Admin."
+    }
+  }
+}

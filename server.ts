@@ -159,13 +159,26 @@ function hydrateActiveAttempt(attempt: AttemptDbRow): ActiveAttemptResponse | nu
   };
 }
 
+let chaptersCache: ReturnType<typeof getAllChapters> | null = null;
+
+function getCachedChapters() {
+  if (!chaptersCache) {
+    chaptersCache = getAllChapters();
+  }
+  return chaptersCache;
+}
+
+function invalidateChaptersCache() {
+  chaptersCache = null;
+}
+
 // ============================
 // PUBLIC / STUDENT ENDPOINTS
 // ============================
 
 app.get('/api/chapters', (_req: Request, res: Response) => {
   try {
-    const chapters = getAllChapters();
+    const chapters = getCachedChapters();
     res.json({ chapters });
   } catch (err) {
     res.status(500).json({ error: 'Failed to load chapters.' });
@@ -633,6 +646,7 @@ app.post('/api/admin/chapters', requireAdmin, (req: Request, res: Response) => {
       now
     );
 
+    invalidateChaptersCache();
     res.status(201).json({ chapter: getChapterById(id) });
   } catch (err) {
     res.status(500).json({ error: 'Failed to create chapter.' });
@@ -780,6 +794,7 @@ app.post('/api/admin/chapters/:chapterId/questions', requireAdmin, (req: Request
       now
     );
 
+    invalidateChaptersCache();
     const created = db.prepare(`SELECT * FROM questions WHERE id = ?`).get(id) as QuestionDbRow;
     res.status(201).json({ question: rowToAdminQuestion(created) });
   } catch (err) {
@@ -854,6 +869,7 @@ app.delete('/api/admin/questions/:id', requireAdmin, (req: Request, res: Respons
       res.status(404).json({ error: 'Question not found.' });
       return;
     }
+    invalidateChaptersCache();
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: 'Failed to delete question.' });
@@ -929,6 +945,7 @@ app.post('/api/admin/chapters/:chapterId/import', requireAdmin, (req: Request, r
     });
 
     tx();
+    invalidateChaptersCache();
     res.json({ ok: true, importedCount: validItems.length });
   } catch (err) {
     res.status(500).json({ error: 'Bulk import failed.' });
@@ -1029,6 +1046,7 @@ app.post(
       });
 
       tx();
+      invalidateChaptersCache();
       res.json({
         ok: true,
         generatedCount: generated.length,
@@ -1233,8 +1251,17 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      '/assets',
+      express.static(path.join(distDir, 'assets'), { maxAge: '1y', immutable: true })
+    );
+    app.use(
+      '/src/assets',
+      express.static(path.join(distDir, 'src/assets'), { maxAge: '7d' })
+    );
+    app.use(express.static(distDir, { maxAge: '1h' }));
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

@@ -11,7 +11,7 @@ import {
   Send,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { pauseQuizAttempt, saveAttemptProgress, submitQuizAttempt } from '../lib/api';
 import type { ActiveAttemptResponse, AttemptResult, PausedAttemptSummary } from '../types/quiz';
 
@@ -34,6 +34,62 @@ function formatTimer(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+interface ExamCountdownTimerProps {
+  expiresAt: string;
+  initialSeconds: number;
+  lockedRef: MutableRefObject<boolean>;
+  remainingSecRef: MutableRefObject<number>;
+  onExpire: () => void;
+}
+
+const ExamCountdownTimer = memo(function ExamCountdownTimer({
+  expiresAt,
+  initialSeconds,
+  lockedRef,
+  remainingSecRef,
+  onExpire,
+}: ExamCountdownTimerProps) {
+  const [secondsLeft, setSecondsLeft] = useState<number>(initialSeconds);
+
+  useEffect(() => {
+    const expiresMs = new Date(expiresAt).getTime();
+
+    const tick = () => {
+      if (lockedRef.current) return;
+      const left = Math.max(0, Math.floor((expiresMs - Date.now()) / 1000));
+      remainingSecRef.current = left;
+      setSecondsLeft(left);
+      if (left <= 0 && !lockedRef.current) {
+        onExpire();
+      }
+    };
+
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [expiresAt, lockedRef, remainingSecRef, onExpire]);
+
+  const isLowTime = secondsLeft <= 300;
+  const isWarnTime = secondsLeft <= 900 && secondsLeft > 300;
+
+  return (
+    <div
+      className={`tabular-nums flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-bold ${
+        isLowTime
+          ? 'border-red-400 bg-red-600 text-white'
+          : isWarnTime
+            ? 'border-amber-400 bg-amber-500 text-[#0F294A]'
+            : 'border-white/20 bg-[#163A66] text-white'
+      }`}
+      role="timer"
+      aria-live="off"
+    >
+      <Clock className="h-4 w-4 shrink-0" />
+      <span>{formatTimer(secondsLeft)}</span>
+    </div>
+  );
+});
+
 export function ExamInterface({ attempt, onSubmitted, onPaused }: ExamInterfaceProps) {
   const [currentIndex, setCurrentIndex] = useState(() => {
     const pos = attempt.currentPosition || 1;
@@ -51,7 +107,6 @@ export function ExamInterface({ attempt, onSubmitted, onPaused }: ExamInterfaceP
     return initial;
   });
 
-  const [remainingSeconds, setRemainingSeconds] = useState<number>(attempt.remainingSeconds);
   const [paletteOpenMobile, setPaletteOpenMobile] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pauseConfirmOpen, setPauseConfirmOpen] = useState(false);
@@ -62,6 +117,7 @@ export function ExamInterface({ attempt, onSubmitted, onPaused }: ExamInterfaceP
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
   const submittedLockRef = useRef(false);
+  const remainingSecRef = useRef(attempt.remainingSeconds);
   const responsesRef = useRef(responses);
   const markedRef = useRef(markedForReview);
   const visitedRef = useRef(visited);
@@ -135,23 +191,9 @@ export function ExamInterface({ attempt, onSubmitted, onPaused }: ExamInterfaceP
     }
   }, [attempt.attemptId, onSubmitted]);
 
-  // Countdown timer synced against server expiresAt timestamp
-  useEffect(() => {
-    const expiresMs = new Date(attempt.expiresAt).getTime();
-
-    const tick = () => {
-      if (submittedLockRef.current) return;
-      const left = Math.max(0, Math.floor((expiresMs - Date.now()) / 1000));
-      setRemainingSeconds(left);
-      if (left <= 0 && !submittedLockRef.current) {
-        void handleFinalSubmit();
-      }
-    };
-
-    tick();
-    const timer = window.setInterval(tick, 1000);
-    return () => window.clearInterval(timer);
-  }, [attempt.expiresAt, handleFinalSubmit]);
+  const handleTimerExpire = useCallback(() => {
+    void handleFinalSubmit();
+  }, [handleFinalSubmit]);
 
   // Auto-save on answer, mark, or question navigation
   useEffect(() => {
@@ -218,8 +260,6 @@ export function ExamInterface({ attempt, onSubmitted, onPaused }: ExamInterfaceP
     return { answered, markedOnly, answeredAndMarked, totalAnswered, unanswered };
   }, [responses, markedForReview, totalQuestions]);
 
-  const isLowTime = remainingSeconds <= 300; // <= 5 min
-  const isWarnTime = remainingSeconds <= 900 && remainingSeconds > 300; // <= 15 min
   const selectedOptIdx = responses[currentPosition];
   const isCurrentMarked = markedForReview.has(currentPosition);
 
@@ -280,7 +320,7 @@ export function ExamInterface({ attempt, onSubmitted, onPaused }: ExamInterfaceP
                 key={q.questionId}
                 type="button"
                 onClick={() => jumpToQuestion(idx)}
-                className={`tabular-nums relative flex h-9 items-center justify-center rounded-lg border text-xs font-bold transition-all ${colorClass} ${
+                className={`touch-manipulation tabular-nums relative flex h-9 items-center justify-center rounded-lg border text-xs font-bold transition-colors ${colorClass} ${
                   isCurrent ? 'ring-2 ring-[#0F294A] ring-offset-2' : ''
                 }`}
                 aria-label={`Question ${pos}`}
@@ -325,21 +365,14 @@ export function ExamInterface({ attempt, onSubmitted, onPaused }: ExamInterfaceP
           </div>
 
           <div className="flex items-center gap-2.5 sm:gap-3">
-            {/* Live Countdown Timer */}
-            <div
-              className={`tabular-nums flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-bold ${
-                isLowTime
-                  ? 'border-red-400 bg-red-600 text-white'
-                  : isWarnTime
-                    ? 'border-amber-400 bg-amber-500 text-[#0F294A]'
-                    : 'border-white/20 bg-[#163A66] text-white'
-              }`}
-              role="timer"
-              aria-live="off"
-            >
-              <Clock className="h-4 w-4 shrink-0" />
-              <span>{formatTimer(remainingSeconds)}</span>
-            </div>
+            {/* Isolated Live Countdown Timer (does not re-render question palette) */}
+            <ExamCountdownTimer
+              expiresAt={attempt.expiresAt}
+              initialSeconds={attempt.remainingSeconds}
+              lockedRef={submittedLockRef}
+              remainingSecRef={remainingSecRef}
+              onExpire={handleTimerExpire}
+            />
 
             {/* Mobile Palette Button */}
             <button
@@ -440,7 +473,7 @@ export function ExamInterface({ attempt, onSubmitted, onPaused }: ExamInterfaceP
                         role="radio"
                         aria-checked={isSelected}
                         onClick={() => handleSelectOption(idx)}
-                        className={`flex w-full items-start gap-4 rounded-xl border-2 px-4 py-4 text-left transition-all sm:px-5 ${
+                        className={`touch-manipulation flex w-full items-start gap-4 rounded-xl border-2 px-4 py-4 text-left transition-colors sm:px-5 ${
                           isSelected
                             ? 'border-[#0F294A] bg-[#EBF4FF] shadow-xs'
                             : 'border-slate-200 bg-white hover:border-[#1E4E86]/50 hover:bg-slate-50'
@@ -685,7 +718,7 @@ export function ExamInterface({ attempt, onSubmitted, onPaused }: ExamInterfaceP
                 </div>
                 <div>
                   <div className="tabular-nums text-lg font-bold text-amber-700">
-                    {formatTimer(remainingSeconds)}
+                    {formatTimer(remainingSecRef.current)}
                   </div>
                   <div className="text-[11px] font-medium text-slate-600">Time Left</div>
                 </div>

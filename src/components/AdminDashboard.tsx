@@ -2,6 +2,8 @@ import {
   Award,
   BarChart3,
   BookOpen,
+  Cloud,
+  CloudUpload,
   Code2,
   Download,
   Eye,
@@ -13,7 +15,8 @@ import {
   ShieldCheck,
   Users,
 } from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import type { User } from 'firebase/auth';
+import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   downloadAdminExport,
   fetchAdminAttempts,
@@ -25,9 +28,14 @@ import {
 } from '../lib/api';
 import { formatSubmittedDateTime, formatTimeTaken } from '../lib/pdfMarksheet';
 import type { AdminOverviewStats, AttemptResult, ChapterSummary } from '../types/quiz';
-import { AdminQuestionManager } from './AdminQuestionManager';
 import { ResultMarksheet } from './ResultMarksheet';
-import { WordPressEmbedGuide } from './WordPressEmbedGuide';
+
+const AdminQuestionManager = lazy(() =>
+  import('./AdminQuestionManager').then((m) => ({ default: m.AdminQuestionManager }))
+);
+const WordPressEmbedGuide = lazy(() =>
+  import('./WordPressEmbedGuide').then((m) => ({ default: m.WordPressEmbedGuide }))
+);
 
 interface AdminDashboardProps {
   chapters: ChapterSummary[];
@@ -63,6 +71,62 @@ export function AdminDashboard({ chapters, onChaptersChanged }: AdminDashboardPr
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [sortBy, setSortBy] = useState('recent');
   const [exportError, setExportError] = useState<string | null>(null);
+
+  // Firebase Cloud Backup State (Google Auth + Firestore — loaded lazily on demand)
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [cloudResults, setCloudResults] = useState<AttemptResult[]>([]);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudNotice, setCloudNotice] = useState<string | null>(null);
+  const [showCloudView, setShowCloudView] = useState(false);
+
+  const handleConnectFirebase = async () => {
+    setCloudBusy(true);
+    setCloudNotice(null);
+    try {
+      const fb = await import('../lib/firebase');
+      const user = await fb.signInWithGoogle();
+      setFirebaseUser(user);
+      const cloudList = await fb.fetchCloudResults(user);
+      setCloudResults(cloudList);
+      setCloudNotice(`Connected to Firebase as ${user.email} (${cloudList.length} cloud records).`);
+    } catch (err) {
+      setCloudNotice(err instanceof Error ? err.message : 'Firebase Google sign-in failed.');
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleSyncToFirebase = async () => {
+    setCloudBusy(true);
+    setCloudNotice(null);
+    try {
+      const fb = await import('../lib/firebase');
+      const user = firebaseUser || fb.auth.currentUser || (await fb.signInWithGoogle());
+      setFirebaseUser(user);
+      let uploaded = 0;
+      for (const item of attempts.slice(0, 50)) {
+        const created = await fb.saveResultToCloud(item, user);
+        if (created) uploaded++;
+      }
+      const refreshed = await fb.fetchCloudResults(user);
+      setCloudResults(refreshed);
+      setCloudNotice(
+        `Firebase backup complete: ${uploaded} new result(s) synced (${refreshed.length} total in Firestore).`
+      );
+    } catch (err) {
+      setCloudNotice(err instanceof Error ? err.message : 'Firebase cloud sync failed.');
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleDisconnectFirebase = async () => {
+    const fb = await import('../lib/firebase');
+    await fb.signOutGoogle();
+    setFirebaseUser(null);
+    setCloudResults([]);
+    setShowCloudView(false);
+  };
 
   useEffect(() => {
     fetchAdminAuthStatus()
@@ -498,24 +562,97 @@ export function AdminDashboard({ chapters, onChaptersChanged }: AdminDashboardPr
 
           {/* TAB 2: QUESTION BANK & NCERT PDF GENERATOR */}
           {activeTab === 'questions' && (
-            <AdminQuestionManager
-              token={adminToken}
-              chapters={chapters}
-              onChaptersChanged={() => {
-                onChaptersChanged();
-                void loadDashboardData();
-              }}
-            />
+            <Suspense
+              fallback={
+                <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+                  Loading Question Bank...
+                </div>
+              }
+            >
+              <AdminQuestionManager
+                token={adminToken}
+                chapters={chapters}
+                onChaptersChanged={() => {
+                  onChaptersChanged();
+                  void loadDashboardData();
+                }}
+              />
+            </Suspense>
           )}
 
           {/* TAB 3: REGISTERED STUDENTS, ATTEMPTS & EXPORT */}
           {activeTab === 'results' && (
             <div className="space-y-5">
+              {/* Firebase Cloud Firestore Sync Panel */}
+              <div className="rounded-xl border border-blue-200 bg-[#EBF4FF]/60 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <Cloud className="h-5 w-5 text-[#1E4E86]" />
+                    <div>
+                      <p className="text-sm font-bold text-[#0F294A]">
+                        Firebase Firestore Cloud Sync
+                      </p>
+                      <p className="text-xs text-slate-600">
+                        {firebaseUser
+                          ? `Signed in as ${firebaseUser.email} · ${cloudResults.length} cloud result(s) loaded`
+                          : 'Connect with Google to back up and view student results in Cloud Firestore.'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!firebaseUser ? (
+                      <button
+                        type="button"
+                        disabled={cloudBusy}
+                        onClick={() => void handleConnectFirebase()}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F294A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#163A66] disabled:opacity-60"
+                      >
+                        <Cloud className="h-4 w-4" />
+                        <span>{cloudBusy ? 'Connecting...' : 'Sign in with Google'}</span>
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={cloudBusy}
+                          onClick={() => void handleSyncToFirebase()}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-60"
+                        >
+                          <CloudUpload className="h-4 w-4" />
+                          <span>{cloudBusy ? 'Syncing...' : 'Sync Results to Cloud'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowCloudView((v) => !v)}
+                          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#0F294A] hover:bg-slate-50"
+                        >
+                          {showCloudView
+                            ? `Show Server Results (${attempts.length})`
+                            : `View Cloud Results (${cloudResults.length})`}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDisconnectFirebase()}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                        >
+                          Disconnect
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+                {cloudNotice && (
+                  <p className="mt-2.5 text-xs font-medium text-[#0F294A]">{cloudNotice}</p>
+                )}
+              </div>
+
               <div className="rounded-xl border border-slate-200 bg-white p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
                   <div>
                     <h2 className="text-base font-bold text-[#0F294A]">
-                      Registered Students &amp; Quiz Results
+                      {showCloudView
+                        ? 'Cloud Firestore Student Results'
+                        : 'Registered Students & Quiz Results'}
                     </h2>
                     <p className="text-xs text-slate-500">
                       Search, filter by institute or chapter, inspect individual marksheets, and
@@ -613,9 +750,11 @@ export function AdminDashboard({ chapters, onChaptersChanged }: AdminDashboardPr
 
               {/* Attempts Results Table */}
               <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-                {attempts.length === 0 ? (
+                {(showCloudView ? cloudResults : attempts).length === 0 ? (
                   <p className="px-6 py-12 text-center text-sm text-slate-500">
-                    No matching student attempts found.
+                    {showCloudView
+                      ? 'No results synced to Cloud Firestore yet. Click "Sync Results to Cloud" above.'
+                      : 'No matching student attempts found.'}
                   </p>
                 ) : (
                   <div className="overflow-x-auto">
@@ -632,7 +771,7 @@ export function AdminDashboard({ chapters, onChaptersChanged }: AdminDashboardPr
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {attempts.map((a) => (
+                        {(showCloudView ? cloudResults : attempts).map((a) => (
                           <tr key={a.attemptId} className="hover:bg-slate-50/70">
                             <td className="px-4 py-3">
                               <div className="font-bold text-[#0F294A]">{a.studentName}</div>
@@ -688,7 +827,17 @@ export function AdminDashboard({ chapters, onChaptersChanged }: AdminDashboardPr
           )}
 
           {/* TAB 4: WORDPRESS EMBED */}
-          {activeTab === 'wordpress' && <WordPressEmbedGuide />}
+          {activeTab === 'wordpress' && (
+            <Suspense
+              fallback={
+                <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+                  Loading WordPress Embed Guide...
+                </div>
+              }
+            >
+              <WordPressEmbedGuide />
+            </Suspense>
+          )}
         </section>
       </div>
     </div>

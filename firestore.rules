@@ -1,0 +1,206 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser() &&
+        request.auth.token.email == 'mithleshkumarbio123107@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Validation Blueprint: AdminRecord
+    function isValidAdminRecord(data, docId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == docId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: ChapterRecord
+    function isValidChapterRecord(data, docId) {
+      return data.keys().hasAll([
+          'chapterId', 'chapterNumber', 'unitNumber', 'titleEn', 'titleHi',
+          'questionCount', 'totalMarks', 'durationMinutes', 'passingPercentage',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'chapterId', 'chapterNumber', 'unitNumber', 'titleEn', 'titleHi',
+          'questionCount', 'totalMarks', 'durationMinutes', 'passingPercentage',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.chapterId) &&
+        data.chapterId == docId &&
+        data.chapterId.size() >= 2 && data.chapterId.size() <= 64 &&
+        data.chapterNumber is int && data.chapterNumber >= 1 && data.chapterNumber <= 99 &&
+        data.unitNumber is string && data.unitNumber.size() >= 1 && data.unitNumber.size() <= 32 &&
+        data.titleEn is string && data.titleEn.size() >= 2 && data.titleEn.size() <= 160 &&
+        data.titleHi is string && data.titleHi.size() >= 2 && data.titleHi.size() <= 200 &&
+        data.questionCount is int && data.questionCount >= 0 && data.questionCount <= 500 &&
+        data.totalMarks is int && data.totalMarks >= 1 && data.totalMarks <= 500 &&
+        data.durationMinutes is int && data.durationMinutes >= 5 && data.durationMinutes <= 300 &&
+        data.passingPercentage is int && data.passingPercentage >= 1 && data.passingPercentage <= 100 &&
+        isValidId(data.updatedBy) &&
+        data.updatedBy == request.auth.uid &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: AttemptResultRecord
+    function isValidAttemptResultRecord(data, docId) {
+      return data.keys().hasAll([
+          'attemptId', 'ownerUid', 'studentName', 'instituteName', 'className',
+          'chapterId', 'chapterNumber', 'chapterTitleEn', 'chapterTitleHi',
+          'subjectNameEn', 'subjectNameHi', 'totalQuestions', 'attemptedQuestions',
+          'correctAnswers', 'incorrectAnswers', 'unattemptedQuestions',
+          'totalMarks', 'marksObtained', 'percentage', 'passingPercentage',
+          'status', 'durationMinutes', 'timeTakenSeconds', 'startedAt',
+          'submittedAt', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'attemptId', 'ownerUid', 'studentName', 'instituteName', 'className',
+          'chapterId', 'chapterNumber', 'chapterTitleEn', 'chapterTitleHi',
+          'subjectNameEn', 'subjectNameHi', 'totalQuestions', 'attemptedQuestions',
+          'correctAnswers', 'incorrectAnswers', 'unattemptedQuestions',
+          'totalMarks', 'marksObtained', 'percentage', 'passingPercentage',
+          'status', 'durationMinutes', 'timeTakenSeconds', 'startedAt',
+          'submittedAt', 'createdAt'
+        ]) &&
+        isValidId(data.attemptId) &&
+        data.attemptId == docId &&
+        data.attemptId.size() >= 4 && data.attemptId.size() <= 64 &&
+        isValidId(data.ownerUid) &&
+        data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 100 &&
+        data.instituteName is string && data.instituteName.size() >= 2 && data.instituteName.size() <= 140 &&
+        data.className is string && data.className.size() >= 2 && data.className.size() <= 40 &&
+        isValidId(data.chapterId) && data.chapterId.size() >= 2 && data.chapterId.size() <= 64 &&
+        data.chapterNumber is int && data.chapterNumber >= 1 && data.chapterNumber <= 99 &&
+        data.chapterTitleEn is string && data.chapterTitleEn.size() >= 2 && data.chapterTitleEn.size() <= 160 &&
+        data.chapterTitleHi is string && data.chapterTitleHi.size() >= 2 && data.chapterTitleHi.size() <= 200 &&
+        data.subjectNameEn is string && data.subjectNameEn.size() >= 2 && data.subjectNameEn.size() <= 60 &&
+        data.subjectNameHi is string && data.subjectNameHi.size() >= 2 && data.subjectNameHi.size() <= 80 &&
+        data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 500 &&
+        data.attemptedQuestions is int && data.attemptedQuestions >= 0 && data.attemptedQuestions <= data.totalQuestions &&
+        data.correctAnswers is int && data.correctAnswers >= 0 && data.correctAnswers <= data.totalQuestions &&
+        data.incorrectAnswers is int && data.incorrectAnswers >= 0 && data.incorrectAnswers <= data.totalQuestions &&
+        data.unattemptedQuestions is int && data.unattemptedQuestions >= 0 && data.unattemptedQuestions <= data.totalQuestions &&
+        data.totalMarks is int && data.totalMarks >= 1 && data.totalMarks <= 500 &&
+        data.marksObtained is int && data.marksObtained >= 0 && data.marksObtained <= data.totalMarks &&
+        data.percentage is number && data.percentage >= 0 && data.percentage <= 100 &&
+        data.passingPercentage is int && data.passingPercentage >= 1 && data.passingPercentage <= 100 &&
+        (data.status == 'PASS' || data.status == 'FAIL') &&
+        data.durationMinutes is int && data.durationMinutes >= 5 && data.durationMinutes <= 300 &&
+        data.timeTakenSeconds is int && data.timeTakenSeconds >= 0 && data.timeTakenSeconds <= 18000 &&
+        data.startedAt is string && data.startedAt.size() >= 10 && data.startedAt.size() <= 40 &&
+        data.submittedAt is string && data.submittedAt.size() >= 10 && data.submittedAt.size() <= 40 &&
+        data.createdAt is timestamp;
+    }
+
+    // Collection 1: /admins/{adminUid}
+    match /admins/{adminUid} {
+      allow get: if isVerifiedUser() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isBootstrapAdmin() &&
+        isValidId(adminUid) &&
+        isValidAdminRecord(incoming(), adminUid) &&
+        incoming().createdAt == request.time;
+      allow update: if isBootstrapAdmin() &&
+        isValidId(adminUid) &&
+        isValidAdminRecord(incoming(), adminUid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email']);
+      allow delete: if isBootstrapAdmin() && isValidId(adminUid);
+    }
+
+    // Collection 2: /chapters/{chapterId}
+    match /chapters/{chapterId} {
+      allow get: if isVerifiedUser() && isValidId(chapterId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(chapterId) &&
+        isValidChapterRecord(incoming(), chapterId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(chapterId) &&
+        isValidChapterRecord(incoming(), chapterId) &&
+        incoming().chapterId == existing().chapterId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'chapterNumber', 'unitNumber', 'titleEn', 'titleHi',
+          'questionCount', 'totalMarks', 'durationMinutes', 'passingPercentage',
+          'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(chapterId) && isAdmin();
+    }
+
+    // Collection 3: /results/{attemptId}
+    // PII Isolation: Only the owning verified user or a verified Admin can read/list results.
+    // Terminal State Locking: Submitted marksheets are immutable for students; only Admin can correct/delete.
+    match /results/{attemptId} {
+      allow get: if isVerifiedUser() &&
+        isValidId(attemptId) &&
+        (existing().ownerUid == request.auth.uid || isAdmin());
+
+      allow list: if isVerifiedUser() &&
+        (isAdmin() || existing().ownerUid == request.auth.uid);
+
+      allow create: if isVerifiedUser() &&
+        isValidId(attemptId) &&
+        isValidAttemptResultRecord(incoming(), attemptId) &&
+        incoming().createdAt == request.time &&
+        (incoming().ownerUid == request.auth.uid || isAdmin());
+
+      allow update: if isVerifiedUser() &&
+        isValidId(attemptId) &&
+        isValidAttemptResultRecord(incoming(), attemptId) &&
+        incoming().attemptId == existing().attemptId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'studentName', 'instituteName', 'className'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidId(attemptId) && isAdmin();
+    }
+  }
+}
