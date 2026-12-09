@@ -8,25 +8,47 @@ export function WordPressEmbedGuide() {
       ? window.location.origin
       : 'https://your-quiz-domain.com';
 
-  const iframeSnippet = `<!-- BSEB Class 12 Biology Online Test Series Embed -->
-<div style="width:100%;max-width:1280px;margin:0 auto;">
+  const iframeSnippet = `<!-- BSEB Class 12 Biology Online Test Series Embed (with Smart Page Loading Screen) -->
+<div id="bseb-quiz-wrap" style="position:relative;width:100%;max-width:1280px;margin:0 auto;min-height:420px;border-radius:12px;overflow:hidden;background:#F6F9FC;">
+  <div id="bseb-quiz-loader" style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:420px;padding:32px;text-align:center;font-family:system-ui,-apple-system,sans-serif;color:#0F294A;">
+    <div style="width:42px;height:42px;border:4px solid #CBD5E1;border-top-color:#0F294A;border-radius:50%;animation:bsebSpin 0.8s linear infinite;"></div>
+    <p style="margin:16px 0 4px;font-size:18px;font-weight:700;">Page Loading...</p>
+    <p style="margin:0;font-size:14px;color:#475569;">पेज लोड हो रहा है, कृपया प्रतीक्षा करें...</p>
+    <p style="margin:12px 0 0;font-size:11px;font-weight:700;letter-spacing:0.06em;color:#15803D;">STUDENT COACHING INSTITUTE, GYANIMORE</p>
+  </div>
   <iframe
     id="bseb-biology-quiz-frame"
-    src="${origin}"
     title="BSEB Class 12 Biology Online Test Series"
-    style="width:100%;min-height:920px;border:0;border-radius:12px;background:#F6F9FC;"
-    loading="lazy"
+    style="display:none;width:100%;min-height:920px;border:0;border-radius:12px;background:#F6F9FC;"
     allow="clipboard-write"
   ></iframe>
 </div>
+<style>@keyframes bsebSpin{to{transform:rotate(360deg)}}</style>
 <script>
-  window.addEventListener('message', function (event) {
-    if (event.origin !== '${origin}') return;
-    if (event.data && event.data.type === 'bseb-quiz-resize' && event.data.height) {
-      var frame = document.getElementById('bseb-biology-quiz-frame');
-      if (frame) frame.style.height = Math.max(880, Number(event.data.height) + 24) + 'px';
+  (function () {
+    var origin = '${origin}';
+    var frame = document.getElementById('bseb-biology-quiz-frame');
+    var loader = document.getElementById('bseb-quiz-loader');
+    function wakeAndLoad() {
+      fetch(origin + '/api/health', { cache: 'no-store' })
+        .then(function (r) { if (!r.ok) throw new Error('starting'); return r.json(); })
+        .then(function () {
+          frame.src = origin;
+          frame.onload = function () {
+            if (loader) loader.style.display = 'none';
+            frame.style.display = 'block';
+          };
+        })
+        .catch(function () { setTimeout(wakeAndLoad, 2500); });
     }
-  });
+    wakeAndLoad();
+    window.addEventListener('message', function (event) {
+      if (event.origin !== origin) return;
+      if (event.data && event.data.type === 'bseb-quiz-resize' && event.data.height) {
+        frame.style.height = Math.max(880, Number(event.data.height) + 24) + 'px';
+      }
+    });
+  })();
 </script>`;
 
   const shortIframeSnippet = `<iframe src="${origin}" title="BSEB Class 12 Biology Quiz" width="100%" height="960" style="border:0;" loading="lazy"></iframe>`;
@@ -169,6 +191,12 @@ export function WordPressEmbedGuide() {
               <li>
                 Insert a <strong>Custom HTML</strong> block, paste Option 1 above (updating the URL
                 to your live domain if different), and click <strong>Publish</strong>.
+              </li>
+              <li>
+                If hosting on Render Free Tier, add{' '}
+                <code className="rounded bg-white px-1.5 py-0.5 font-mono">{origin}/api/health</code>{' '}
+                to a free uptime monitor (such as UptimeRobot or cron-job.org every 10 minutes) so
+                the server stays awake 24/7 and visitors never see Render&apos;s cold-start screen.
               </li>
               <li>
                 Test on both mobile and desktop: registration, question shuffling, timer, and A4 PDF

@@ -176,6 +176,12 @@ function invalidateChaptersCache() {
 // PUBLIC / STUDENT ENDPOINTS
 // ============================
 
+app.get(['/api/health', '/healthz'], (_req: Request, res: Response) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, status: 'ready' });
+});
+
 app.get('/api/chapters', (_req: Request, res: Response) => {
   try {
     const chapters = getCachedChapters();
