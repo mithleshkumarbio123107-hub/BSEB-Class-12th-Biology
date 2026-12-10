@@ -13,7 +13,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
-import { fetchAttemptAnswerSheet } from '../lib/api';
+import { fetchAttemptAnswerSheet, lookupSubmittedAttempts } from '../lib/api';
 import { downloadAnswerSheetPdf } from '../lib/pdfMarksheet';
 import type {
   ChapterSummary,
@@ -67,6 +67,8 @@ export function HomePage({
   const [manualAttemptId, setManualAttemptId] = useState('');
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [lookupResults, setLookupResults] = useState<RecentSubmittedAttempt[] | null>(null);
+  const [searchingSheets, setSearchingSheets] = useState(false);
 
   const filteredChapters = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -90,24 +92,79 @@ export function HomePage({
 
   const activeResumeId = pausedSummary?.attemptId || resumeAttemptId;
 
-  const handleManualResume = (e: FormEvent) => {
+  const isExactAttemptId = (val: string) => /^BSEB\d+-CH\d+-[A-Z0-9]+$/i.test(val.trim());
+
+  const handleManualLookup = async (e: FormEvent) => {
     e.preventDefault();
-    const cleaned = manualAttemptId.trim().toUpperCase();
-    if (!cleaned) return;
+    const cleaned = manualAttemptId.trim();
     setDownloadError(null);
-    onResumeAttempt(cleaned);
+
+    if (isExactAttemptId(cleaned)) {
+      onResumeAttempt(cleaned.toUpperCase());
+      return;
+    }
+
+    setSearchingSheets(true);
+    try {
+      const found = await lookupSubmittedAttempts(cleaned);
+      setLookupResults(found);
+      if (found.length === 0) {
+        setDownloadError(
+          cleaned
+            ? `"${cleaned}" के लिए कोई सबमिट किया हुआ टेस्ट नहीं मिला। सही नाम या Attempt ID डालें।`
+            : 'अभी कोई सबमिट किया हुआ टेस्ट उपलब्ध नहीं है। पहले कोई अध्याय चुनकर टेस्ट सबमिट करें।'
+        );
+      }
+    } catch (err) {
+      setDownloadError(
+        err instanceof Error ? err.message : 'Unable to search submitted answer sheets right now.'
+      );
+    } finally {
+      setSearchingSheets(false);
+    }
   };
 
   const handleDirectDownloadAnswerSheet = async (attemptId: string) => {
-    const cleaned = attemptId.trim().toUpperCase();
-    if (!cleaned) {
-      setDownloadError('Please enter your submitted Attempt ID to download the Answer Sheet.');
+    const cleaned = attemptId.trim();
+    setDownloadError(null);
+
+    if (!cleaned || !isExactAttemptId(cleaned)) {
+      setSearchingSheets(true);
+      try {
+        const found = await lookupSubmittedAttempts(cleaned);
+        setLookupResults(found);
+        if (found.length === 1) {
+          const singleId = found[0].attemptId;
+          setDownloadingId(singleId);
+          try {
+            const sheet = await fetchAttemptAnswerSheet(singleId);
+            await downloadAnswerSheetPdf(sheet);
+          } finally {
+            setDownloadingId(null);
+          }
+          return;
+        }
+        if (found.length === 0) {
+          setDownloadError(
+            cleaned
+              ? `"${cleaned}" के लिए कोई Answer Sheet नहीं मिली। पहले टेस्ट सबमिट करें या सही Attempt ID डालें।`
+              : 'Answer Sheet डाउनलोड करने के लिए अपना नाम या Attempt ID डालें (या पहले कोई टेस्ट सबमिट करें)।'
+          );
+        }
+      } catch (err) {
+        setDownloadError(
+          err instanceof Error ? err.message : 'Unable to find Answer Sheet right now.'
+        );
+      } finally {
+        setSearchingSheets(false);
+      }
       return;
     }
-    setDownloadError(null);
-    setDownloadingId(cleaned);
+
+    const upper = cleaned.toUpperCase();
+    setDownloadingId(upper);
     try {
-      const sheet = await fetchAttemptAnswerSheet(cleaned);
+      const sheet = await fetchAttemptAnswerSheet(upper);
       await downloadAnswerSheetPdf(sheet);
     } catch (err) {
       setDownloadError(
@@ -119,6 +176,8 @@ export function HomePage({
       setDownloadingId(null);
     }
   };
+
+  const displayedResults = lookupResults !== null ? lookupResults : recentResults;
 
   return (
     <main className="pb-20">
@@ -177,60 +236,72 @@ export function HomePage({
         </div>
       )}
 
-      {/* Quick Attempt ID Bar: Resume Quiz OR View & Download Answer Sheet */}
+      {/* Quick Answer Sheet Download & Resume Portal */}
       <div id="answer-sheet-portal" className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#0F294A]">
-            <FileCheck2 className="h-4 w-4 shrink-0 text-[#1E4E86]" />
+          <div className="flex items-center gap-2 text-xs font-bold text-[#0F294A] sm:text-sm">
+            <FileCheck2 className="h-4 w-4 shrink-0 text-[#15803D]" />
             <span>
-              Answer Sheet &amp; Resume / उत्तर पुस्तिका डाउनलोड या क्विज़ रेज़्यूम करें (Attempt ID):
+              Download Answer Sheet / उत्तर पुस्तिका डाउनलोड (Student Name या Attempt ID):
             </span>
           </div>
-          <form onSubmit={handleManualResume} className="flex flex-wrap items-center gap-2">
+          <form onSubmit={(e) => void handleManualLookup(e)} className="flex flex-wrap items-center gap-2">
             <input
               type="text"
               value={manualAttemptId}
               onChange={(e) => setManualAttemptId(e.target.value)}
-              placeholder="e.g. BSEB12-CH01-AF6D3519"
-              className="w-52 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-[#0F294A] placeholder:text-slate-400 focus:border-[#0F294A] focus:outline-none"
+              placeholder="Student Name or Attempt ID..."
+              className="w-56 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0F294A] placeholder:text-slate-400 focus:border-[#0F294A] focus:outline-none"
             />
             <button
               type="submit"
-              className="touch-manipulation rounded-lg bg-[#0F294A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#163A66]"
+              disabled={searchingSheets}
+              className="touch-manipulation rounded-lg bg-[#0F294A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#163A66] disabled:opacity-65"
             >
-              Open / View
+              {searchingSheets ? 'Searching...' : 'Find / Open'}
             </button>
             <button
               type="button"
-              disabled={downloadingId !== null}
+              disabled={downloadingId !== null || searchingSheets}
               onClick={() => void handleDirectDownloadAnswerSheet(manualAttemptId)}
-              className="touch-manipulation inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-65"
+              className="touch-manipulation inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-65"
             >
               <Download className="h-3.5 w-3.5" />
               <span>
-                {downloadingId && downloadingId === manualAttemptId.trim().toUpperCase()
-                  ? 'Downloading...'
-                  : 'Download Answer Sheet PDF'}
+                {downloadingId ? 'Downloading...' : 'Download Answer Sheet'}
               </span>
             </button>
           </form>
         </div>
 
         {(resumeError || downloadError) && (
-          <div className="mx-auto max-w-7xl px-4 pb-2.5 text-xs font-medium text-red-700 sm:px-6 lg:px-8">
+          <div className="mx-auto max-w-7xl px-4 pb-3 text-xs font-medium text-red-700 sm:px-6 lg:px-8">
             {downloadError || resumeError}
           </div>
         )}
 
-        {/* Recent Submitted Tests on this Device — Direct 1-Click View / Download Answer Sheet */}
-        {recentResults.length > 0 && (
+        {/* Matching / Recent Submitted Tests — Direct 1-Click View & Download Answer Sheet */}
+        {displayedResults.length > 0 && (
           <div className="border-t border-blue-100 bg-[#EBF4FF]/70">
             <div className="mx-auto max-w-7xl px-4 py-3 sm:px-6 lg:px-8">
-              <p className="mb-2 text-xs font-bold text-[#0F294A]">
-                Your Recent Results &amp; Answer Sheets / हाल ही में दिए गए टेस्ट की उत्तर पुस्तिका:
-              </p>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-[#0F294A]">
+                  {lookupResults !== null
+                    ? `Matching Submitted Answer Sheets (${lookupResults.length}):`
+                    : 'Your Recent Submitted Tests — View & Download Answer Sheet:'}
+                </p>
+                {lookupResults !== null && (
+                  <button
+                    type="button"
+                    onClick={() => setLookupResults(null)}
+                    className="text-[11px] font-semibold text-[#1E4E86] hover:underline"
+                  >
+                    Clear Search
+                  </button>
+                )}
+              </div>
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {recentResults.slice(0, 3).map((rec) => (
+                {displayedResults.slice(0, 6).map((rec) => (
                   <div
                     key={rec.attemptId}
                     className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs"
@@ -252,7 +323,7 @@ export function HomePage({
                         onClick={() => onResumeAttempt(rec.attemptId)}
                         className="touch-manipulation rounded-md border border-[#0F294A] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0F294A] hover:bg-[#EBF4FF]"
                       >
-                        View
+                        View Sheet
                       </button>
                       <button
                         type="button"
@@ -261,7 +332,9 @@ export function HomePage({
                         className="touch-manipulation inline-flex items-center gap-1 rounded-md bg-[#15803D] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#166534] disabled:opacity-65"
                       >
                         <Download className="h-3 w-3" />
-                        <span>{downloadingId === rec.attemptId ? '...' : 'Answer Sheet'}</span>
+                        <span>
+                          {downloadingId === rec.attemptId ? '...' : 'Download Answer Sheet'}
+                        </span>
                       </button>
                     </div>
                   </div>
@@ -313,14 +386,27 @@ export function HomePage({
               </div>
             </div>
 
-            <div className="mt-8 flex flex-wrap items-center gap-4">
+            <div className="mt-8 flex flex-wrap items-center gap-3">
               <a
                 href="#chapter-selection"
-                className="inline-flex items-center gap-2 rounded-lg bg-[#15803D] px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#166534]"
+                className="inline-flex items-center gap-2 rounded-lg bg-[#15803D] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#166534]"
               >
                 Select Your Chapter / अपना अध्याय चुनें
                 <ArrowRight className="h-4 w-4" />
               </a>
+              <button
+                type="button"
+                onClick={() => {
+                  document
+                    .getElementById('answer-sheet-portal')
+                    ?.scrollIntoView({ behavior: 'smooth' });
+                  void handleDirectDownloadAnswerSheet(manualAttemptId);
+                }}
+                className="touch-manipulation inline-flex items-center gap-2 rounded-lg bg-[#2563EB] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#1D4ED8]"
+              >
+                <Download className="h-4 w-4" />
+                <span>Download Answer Sheet</span>
+              </button>
               <a
                 href="#exam-rules"
                 className="inline-flex items-center gap-2 rounded-lg border border-white/25 bg-white/5 px-5 py-3 text-sm font-medium text-white transition-colors hover:bg-white/10"

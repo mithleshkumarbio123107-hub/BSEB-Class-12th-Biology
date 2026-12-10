@@ -6,6 +6,7 @@ import type {
   AttemptResult,
   BilingualOption,
   ChapterSummary,
+  RecentSubmittedAttempt,
   StudentRegistrationData,
 } from '../types/quiz';
 
@@ -129,6 +130,12 @@ export async function fetchQuestionAnswerDescription(
   return requestJson<{ answerDescEn: string; answerDescHi: string }>(
     `/api/attempts/${encodeURIComponent(attemptId)}/answer-sheet/${position}/explain`
   );
+}
+
+export async function lookupSubmittedAttempts(query: string): Promise<RecentSubmittedAttempt[]> {
+  const qs = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : '';
+  const res = await requestJson<{ results: RecentSubmittedAttempt[] }>(`/api/attempts/lookup${qs}`);
+  return res.results;
 }
 
 // Admin Auth APIs

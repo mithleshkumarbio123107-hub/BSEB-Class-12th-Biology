@@ -245,15 +245,13 @@ export function ResultMarksheet({
 
             <button
               type="button"
-              disabled={downloadingSheet || loadingSheet}
+              disabled={downloadingSheet}
               onClick={() => void handleDownloadAnswerSheet()}
-              className="touch-manipulation inline-flex items-center gap-2 rounded-lg bg-[#1E4E86] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#163A66] disabled:opacity-65"
+              className="touch-manipulation inline-flex items-center gap-2 rounded-lg bg-[#2563EB] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#1D4ED8] disabled:opacity-65"
             >
               <FileCheck2 className="h-4 w-4" />
               <span>
-                {downloadingSheet
-                  ? 'Preparing Answer Sheet...'
-                  : 'Download Answer Sheet / उत्तर पुस्तिका'}
+                {downloadingSheet ? 'Downloading Answer Sheet...' : 'Download Answer Sheet'}
               </span>
             </button>
 
@@ -526,6 +524,32 @@ export function ResultMarksheet({
               </div>
             </div>
           </section>
+
+          {/* Direct Download Action Bar (Hidden in Print) */}
+          <div className="no-print flex flex-wrap items-center justify-center gap-3 rounded-xl border border-blue-200 bg-[#EBF4FF]/80 px-4 py-3">
+            <button
+              type="button"
+              disabled={downloadingSheet}
+              onClick={() => void handleDownloadAnswerSheet(false)}
+              className="touch-manipulation inline-flex items-center gap-2 rounded-lg bg-[#2563EB] px-5 py-2.5 text-sm font-bold text-white shadow-xs transition-colors hover:bg-[#1D4ED8] disabled:opacity-65"
+            >
+              <Download className="h-4 w-4" />
+              <span>
+                {downloadingSheet
+                  ? 'Downloading Answer Sheet...'
+                  : 'Download Answer Sheet / उत्तर पुस्तिका डाउनलोड'}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={downloadingPdf}
+              onClick={() => void handleDownloadPdf()}
+              className="touch-manipulation inline-flex items-center gap-2 rounded-lg bg-[#15803D] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#166534] disabled:opacity-65"
+            >
+              <Download className="h-4 w-4" />
+              <span>{downloadingPdf ? 'Preparing PDF...' : 'Download Marksheet PDF'}</span>
+            </button>
+          </div>
 
           {/* Official Institute & Signatory Block */}
           <section className="rounded-xl border border-slate-200 bg-slate-50/80 px-5 py-4">

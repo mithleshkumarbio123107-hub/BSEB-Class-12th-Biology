@@ -23,10 +23,15 @@ import {
   fetchAdminAuthStatus,
   fetchAdminInstitutes,
   fetchAdminStats,
+  fetchAttemptAnswerSheet,
   loginAdmin,
   setupAdminPassword,
 } from '../lib/api';
-import { formatSubmittedDateTime, formatTimeTaken } from '../lib/pdfMarksheet';
+import {
+  downloadAnswerSheetPdf,
+  formatSubmittedDateTime,
+  formatTimeTaken,
+} from '../lib/pdfMarksheet';
 import type { AdminOverviewStats, AttemptResult, ChapterSummary } from '../types/quiz';
 import { ResultMarksheet } from './ResultMarksheet';
 
@@ -71,6 +76,7 @@ export function AdminDashboard({ chapters, onChaptersChanged }: AdminDashboardPr
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [sortBy, setSortBy] = useState('recent');
   const [exportError, setExportError] = useState<string | null>(null);
+  const [downloadingSheetId, setDownloadingSheetId] = useState<string | null>(null);
 
   // Firebase Cloud Backup State (Google Auth + Firestore — loaded lazily on demand)
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
@@ -227,6 +233,21 @@ export function AdminDashboard({ chapters, onChaptersChanged }: AdminDashboardPr
       });
     } catch (err) {
       setExportError(err instanceof Error ? err.message : 'Export failed.');
+    }
+  };
+
+  const handleDownloadStudentAnswerSheet = async (attemptId: string) => {
+    setExportError(null);
+    setDownloadingSheetId(attemptId);
+    try {
+      const sheet = await fetchAttemptAnswerSheet(attemptId);
+      await downloadAnswerSheetPdf(sheet);
+    } catch (err) {
+      setExportError(
+        err instanceof Error ? err.message : 'Unable to download student Answer Sheet.'
+      );
+    } finally {
+      setDownloadingSheetId(null);
     }
   };
 
@@ -807,14 +828,27 @@ export function AdminDashboard({ chapters, onChaptersChanged }: AdminDashboardPr
                               </div>
                             </td>
                             <td className="px-4 py-3 text-right">
-                              <button
-                                type="button"
-                                onClick={() => setPreviewResult(a)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 font-semibold text-[#0F294A] hover:bg-[#EBF4FF]"
-                              >
-                                <Eye className="h-3.5 w-3.5" />
-                                <span>Result</span>
-                              </button>
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewResult(a)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 font-semibold text-[#0F294A] hover:bg-[#EBF4FF]"
+                                >
+                                  <Eye className="h-3.5 w-3.5" />
+                                  <span>Result</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={downloadingSheetId === a.attemptId}
+                                  onClick={() => void handleDownloadStudentAnswerSheet(a.attemptId)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-[#2563EB] px-2.5 py-1.5 font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-65"
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                  <span>
+                                    {downloadingSheetId === a.attemptId ? '...' : 'Answer Sheet'}
+                                  </span>
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         ))}

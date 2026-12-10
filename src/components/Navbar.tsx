@@ -1,4 +1,4 @@
-import { BookOpen, Menu, X } from 'lucide-react';
+import { BookOpen, Download, Menu, X } from 'lucide-react';
 import { useState } from 'react';
 
 export type ActiveRoute = 'home' | 'exam' | 'result' | 'admin';
@@ -64,7 +64,7 @@ export function Navbar({
                 : 'text-slate-600 hover:text-[#0F294A]'
             }`}
           >
-            Answer Sheet
+            Download Answer Sheet
           </button>
           <button
             type="button"
@@ -75,12 +75,22 @@ export function Navbar({
           </button>
         </nav>
 
-        {/* Zone 3: Single Primary CTA */}
-        <div className="flex items-center gap-3">
+        {/* Zone 3: Visible Action Buttons */}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onJumpToAnswerSheet}
+            className="touch-manipulation inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#166534] sm:px-3.5 sm:text-sm"
+          >
+            <Download className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+            <span className="sm:hidden">Answer Sheet</span>
+            <span className="hidden sm:inline">Download Answer Sheet</span>
+          </button>
+
           <button
             type="button"
             onClick={onJumpToChapters}
-            className="hidden rounded-lg bg-[#0F294A] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#163A66] sm:inline-flex"
+            className="hidden rounded-lg bg-[#0F294A] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#163A66] lg:inline-flex"
           >
             Start Test
           </button>

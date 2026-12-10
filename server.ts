@@ -195,6 +195,85 @@ app.get('/api/chapters', (_req: Request, res: Response) => {
   }
 });
 
+app.get('/api/attempts/lookup', (req: Request, res: Response) => {
+  try {
+    const q = String(req.query.q ?? '').trim();
+    const limit = 10;
+
+    const rows = q
+      ? (db
+          .prepare(
+            `
+            SELECT a.id, a.student_name, a.chapter_id, a.marks_obtained, a.total_marks,
+                   a.percentage, a.result_status, a.submitted_at,
+                   c.chapter_number, c.title_en, c.title_hi
+            FROM attempts a
+            JOIN chapters c ON c.id = a.chapter_id
+            WHERE a.status = 'submitted'
+              AND (UPPER(a.id) LIKE UPPER(?) OR LOWER(a.student_name) LIKE LOWER(?))
+            ORDER BY a.submitted_at DESC
+            LIMIT ?
+            `
+          )
+          .all(`%${q}%`, `%${q}%`, limit) as Array<{
+          id: string;
+          student_name: string;
+          chapter_id: string;
+          marks_obtained: number;
+          total_marks: number;
+          percentage: number;
+          result_status: 'PASS' | 'FAIL';
+          submitted_at: string;
+          chapter_number: number;
+          title_en: string;
+          title_hi: string;
+        }>)
+      : (db
+          .prepare(
+            `
+            SELECT a.id, a.student_name, a.chapter_id, a.marks_obtained, a.total_marks,
+                   a.percentage, a.result_status, a.submitted_at,
+                   c.chapter_number, c.title_en, c.title_hi
+            FROM attempts a
+            JOIN chapters c ON c.id = a.chapter_id
+            WHERE a.status = 'submitted'
+            ORDER BY a.submitted_at DESC
+            LIMIT ?
+            `
+          )
+          .all(limit) as Array<{
+          id: string;
+          student_name: string;
+          chapter_id: string;
+          marks_obtained: number;
+          total_marks: number;
+          percentage: number;
+          result_status: 'PASS' | 'FAIL';
+          submitted_at: string;
+          chapter_number: number;
+          title_en: string;
+          title_hi: string;
+        }>);
+
+    const results = rows.map((r) => ({
+      attemptId: r.id,
+      studentName: r.student_name,
+      chapterNumber: r.chapter_number,
+      chapterTitleEn: r.title_en,
+      chapterTitleHi: r.title_hi,
+      marksObtained: r.marks_obtained ?? 0,
+      totalMarks: r.total_marks ?? 100,
+      percentage: r.percentage ?? 0,
+      status: r.result_status === 'PASS' ? 'PASS' : 'FAIL',
+      submittedAt: r.submitted_at,
+    }));
+
+    res.json({ results });
+  } catch {
+    res.status(500).json({ error: 'Failed to search submitted answer sheets.' });
+  }
+});
+
 app.post('/api/attempts/start', (req: Request, res: Response) => {
   try {
     const { chapterId, studentName, instituteName, className } = req.body ?? {};
