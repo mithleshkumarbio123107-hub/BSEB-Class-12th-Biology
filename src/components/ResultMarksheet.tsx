@@ -3,17 +3,21 @@ import {
   CheckCircle2,
   Cloud,
   Download,
+  FileCheck2,
+  ListChecks,
   Printer,
   RotateCw,
   XCircle,
 } from 'lucide-react';
 import { useState } from 'react';
+import { fetchAttemptAnswerSheet } from '../lib/api';
 import {
+  downloadAnswerSheetPdf,
   downloadResultPdf,
   formatSubmittedDateTime,
   formatTimeTaken,
 } from '../lib/pdfMarksheet';
-import type { AttemptResult } from '../types/quiz';
+import type { AttemptAnswerSheet, AttemptResult } from '../types/quiz';
 
 interface ResultMarksheetProps {
   result: AttemptResult;
@@ -35,6 +39,13 @@ export function ResultMarksheet({
   const [cloudMessage, setCloudMessage] = useState<string | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
 
+  const [answerSheet, setAnswerSheet] = useState<AttemptAnswerSheet | null>(null);
+  const [loadingSheet, setLoadingSheet] = useState(false);
+  const [downloadingSheet, setDownloadingSheet] = useState(false);
+  const [showAnswerSheet, setShowAnswerSheet] = useState(false);
+  const [sheetError, setSheetError] = useState<string | null>(null);
+  const [sheetFilter, setSheetFilter] = useState<'all' | 'wrong' | 'correct' | 'unattempted'>('all');
+
   const handlePrint = () => {
     window.print();
   };
@@ -47,6 +58,55 @@ export function ResultMarksheet({
       setDownloadingPdf(false);
     }
   };
+
+  const ensureAnswerSheet = async (): Promise<AttemptAnswerSheet | null> => {
+    if (answerSheet) return answerSheet;
+    setSheetError(null);
+    setLoadingSheet(true);
+    try {
+      const data = await fetchAttemptAnswerSheet(result.attemptId);
+      setAnswerSheet(data);
+      return data;
+    } catch (err) {
+      setSheetError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load Answer Sheet for this attempt right now.'
+      );
+      return null;
+    } finally {
+      setLoadingSheet(false);
+    }
+  };
+
+  const handleDownloadAnswerSheet = async () => {
+    setDownloadingSheet(true);
+    try {
+      const sheet = await ensureAnswerSheet();
+      if (sheet) {
+        await downloadAnswerSheetPdf(sheet);
+      }
+    } finally {
+      setDownloadingSheet(false);
+    }
+  };
+
+  const handleToggleAnswerSheet = async () => {
+    if (showAnswerSheet) {
+      setShowAnswerSheet(false);
+      return;
+    }
+    const sheet = await ensureAnswerSheet();
+    if (sheet) {
+      setShowAnswerSheet(true);
+    }
+  };
+
+  const filteredSheetItems = answerSheet
+    ? answerSheet.items.filter((item) =>
+        sheetFilter === 'all' ? true : item.outcome === sheetFilter
+      )
+    : [];
 
   const handleSaveToCloud = async () => {
     setCloudStatus('saving');
@@ -68,7 +128,7 @@ export function ResultMarksheet({
   return (
     <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
       {/* Top Action Toolbar (Hidden in Print) */}
-      <div className="no-print mb-6 space-y-2 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+      <div className="no-print mb-6 space-y-2.5 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
             <button
@@ -87,14 +147,44 @@ export function ResultMarksheet({
               className="touch-manipulation inline-flex items-center gap-2 rounded-lg bg-[#15803D] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#166534] disabled:opacity-65"
             >
               <Download className="h-4 w-4" />
-              <span>{downloadingPdf ? 'Preparing PDF...' : 'Download Result as PDF'}</span>
+              <span>{downloadingPdf ? 'Preparing PDF...' : 'Download Marksheet PDF'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={downloadingSheet || loadingSheet}
+              onClick={() => void handleDownloadAnswerSheet()}
+              className="touch-manipulation inline-flex items-center gap-2 rounded-lg bg-[#1E4E86] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#163A66] disabled:opacity-65"
+            >
+              <FileCheck2 className="h-4 w-4" />
+              <span>
+                {downloadingSheet
+                  ? 'Preparing Answer Sheet...'
+                  : 'Download Answer Sheet / उत्तर पुस्तिका'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={loadingSheet}
+              onClick={() => void handleToggleAnswerSheet()}
+              className="touch-manipulation inline-flex items-center gap-2 rounded-lg border border-[#0F294A] bg-white px-4 py-2.5 text-sm font-semibold text-[#0F294A] transition-colors hover:bg-[#EBF4FF] disabled:opacity-65"
+            >
+              <ListChecks className="h-4 w-4" />
+              <span>
+                {loadingSheet && !downloadingSheet
+                  ? 'Loading...'
+                  : showAnswerSheet
+                    ? 'Hide Answer Sheet'
+                    : 'View Answer Sheet'}
+              </span>
             </button>
 
             <button
               type="button"
               onClick={() => void handleSaveToCloud()}
               disabled={cloudStatus === 'saving' || cloudStatus === 'saved'}
-              className="inline-flex items-center gap-2 rounded-lg border border-[#1E4E86] bg-[#EBF4FF] px-4 py-2.5 text-sm font-semibold text-[#0F294A] transition-colors hover:bg-blue-100 disabled:opacity-65"
+              className="touch-manipulation inline-flex items-center gap-2 rounded-lg border border-[#1E4E86] bg-[#EBF4FF] px-4 py-2.5 text-sm font-semibold text-[#0F294A] transition-colors hover:bg-blue-100 disabled:opacity-65"
             >
               <Cloud className="h-4 w-4" />
               <span>
@@ -107,39 +197,40 @@ export function ResultMarksheet({
             </button>
           </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          {isAdminPreview && onCloseAdminPreview ? (
-            <button
-              type="button"
-              onClick={onCloseAdminPreview}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-[#0F294A] hover:bg-slate-50"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              <span>Back to Admin</span>
-            </button>
-          ) : (
-            <>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {isAdminPreview && onCloseAdminPreview ? (
               <button
                 type="button"
-                onClick={onTakeAnotherQuiz}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F294A] bg-white px-4 py-2.5 text-sm font-semibold text-[#0F294A] hover:bg-[#EBF4FF]"
-              >
-                <RotateCw className="h-4 w-4" />
-                <span>Take Another Quiz</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onBackToChapters}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                onClick={onCloseAdminPreview}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-[#0F294A] hover:bg-slate-50"
               >
                 <ArrowLeft className="h-4 w-4" />
-                <span>Back to Chapter Selection</span>
+                <span>Back to Admin</span>
               </button>
-            </>
-          )}
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={onTakeAnotherQuiz}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F294A] bg-white px-4 py-2.5 text-sm font-semibold text-[#0F294A] hover:bg-[#EBF4FF]"
+                >
+                  <RotateCw className="h-4 w-4" />
+                  <span>Take Another Quiz</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onBackToChapters}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                  <span>Back to Chapter Selection</span>
+                </button>
+              </>
+            )}
+          </div>
         </div>
-        </div>
+
         {cloudMessage && (
           <p
             className={`text-xs font-medium ${
@@ -149,6 +240,8 @@ export function ResultMarksheet({
             {cloudMessage}
           </p>
         )}
+
+        {sheetError && <p className="text-xs font-medium text-red-700">{sheetError}</p>}
       </div>
 
       {/* Official A4 Printable Marksheet */}
@@ -372,6 +465,164 @@ export function ResultMarksheet({
           </footer>
         </div>
       </article>
+
+      {/* Bilingual Question-wise Answer Sheet Review (Hidden when printing 1-page Marksheet) */}
+      {showAnswerSheet && answerSheet && (
+        <section className="no-print mt-8 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-[#0F294A] px-5 py-4 text-white sm:px-6">
+            <div>
+              <h2 className="text-base font-bold sm:text-lg">
+                Student Answer Sheet &amp; Solution Key / छात्र उत्तर पुस्तिका
+              </h2>
+              <p className="text-xs text-blue-200">
+                Question number, correct option, your selected option, and NCERT explanation for
+                every wrong answer.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={downloadingSheet}
+              onClick={() => void handleDownloadAnswerSheet()}
+              className="touch-manipulation inline-flex items-center gap-2 rounded-lg bg-[#15803D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-65"
+            >
+              <Download className="h-4 w-4" />
+              <span>{downloadingSheet ? 'Preparing PDF...' : 'Download Answer Sheet PDF'}</span>
+            </button>
+          </div>
+
+          {/* Filter Strip */}
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50 px-5 py-3 sm:px-6">
+            {(
+              [
+                { id: 'all', label: `All (${answerSheet.items.length})` },
+                { id: 'wrong', label: `Wrong (${result.incorrectAnswers})` },
+                { id: 'correct', label: `Correct (${result.correctAnswers})` },
+                { id: 'unattempted', label: `Unattempted (${result.unattemptedQuestions})` },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSheetFilter(tab.id)}
+                className={`touch-manipulation rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  sheetFilter === tab.id
+                    ? 'border-[#0F294A] bg-[#0F294A] text-white'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-[#EBF4FF]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Question Cards */}
+          <div className="divide-y divide-slate-200 px-5 py-4 sm:px-6">
+            {filteredSheetItems.length === 0 ? (
+              <p className="py-8 text-center text-sm text-slate-500">
+                No questions in this category.
+              </p>
+            ) : (
+              filteredSheetItems.map((item) => {
+                const correctOpt = item.options[item.correctOptionIndex];
+                const selectedOpt =
+                  item.selectedOptionIndex !== null ? item.options[item.selectedOptionIndex] : null;
+                return (
+                  <div key={item.questionId} className="space-y-3 py-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <p className="font-hindi text-sm font-bold text-[#0F294A] sm:text-base">
+                          प्रश्न {item.position}. {item.questionHi}
+                        </p>
+                        <p className="text-xs font-semibold text-slate-700 sm:text-sm">
+                          Q{item.position}. {item.questionEn}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-md px-2.5 py-1 text-[11px] font-bold ${
+                          item.outcome === 'correct'
+                            ? 'bg-emerald-50 text-[#15803D]'
+                            : item.outcome === 'wrong'
+                              ? 'bg-red-50 text-red-700'
+                              : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {item.outcome === 'correct'
+                          ? 'CORRECT (+1)'
+                          : item.outcome === 'wrong'
+                            ? 'WRONG (0)'
+                            : 'UNATTEMPTED'}
+                      </span>
+                    </div>
+
+                    <div className="grid gap-2.5 text-xs sm:grid-cols-2 sm:text-sm">
+                      <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-[#15803D]">
+                          Correct Option / सही विकल्प
+                        </p>
+                        <p className="font-hindi mt-1 font-bold text-[#0F294A]">
+                          Option {item.correctOptionLabel}: {correctOpt?.hi}
+                        </p>
+                        <p className="text-xs font-medium text-slate-700">{correctOpt?.en}</p>
+                      </div>
+
+                      <div
+                        className={`rounded-lg border px-3.5 py-2.5 ${
+                          item.outcome === 'correct'
+                            ? 'border-emerald-200 bg-emerald-50/40'
+                            : item.outcome === 'wrong'
+                              ? 'border-red-200 bg-red-50/70'
+                              : 'border-slate-200 bg-slate-50'
+                        }`}
+                      >
+                        <p
+                          className={`text-[11px] font-bold uppercase tracking-wider ${
+                            item.outcome === 'correct'
+                              ? 'text-[#15803D]'
+                              : item.outcome === 'wrong'
+                                ? 'text-red-700'
+                                : 'text-slate-500'
+                          }`}
+                        >
+                          Your Selected Option / आपका चुना विकल्प
+                        </p>
+                        {selectedOpt && item.selectedOptionLabel ? (
+                          <>
+                            <p className="font-hindi mt-1 font-bold text-[#0F294A]">
+                              Option {item.selectedOptionLabel}: {selectedOpt.hi}
+                            </p>
+                            <p className="text-xs font-medium text-slate-700">{selectedOpt.en}</p>
+                          </>
+                        ) : (
+                          <p className="mt-1 font-semibold text-slate-500">
+                            Not Attempted / अनुत्तरित
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Answer Description for Wrongly Selected Answers */}
+                    {item.outcome === 'wrong' && (item.descriptionHi || item.descriptionEn) && (
+                      <div className="rounded-lg border border-red-200 bg-red-50/60 px-4 py-3 text-xs leading-relaxed text-red-950">
+                        <p className="font-bold uppercase tracking-wider text-red-800">
+                          Answer Description / गलत उत्तर का विवरण:
+                        </p>
+                        {item.descriptionHi && (
+                          <p className="font-hindi mt-1 text-sm font-medium text-red-950">
+                            {item.descriptionHi}
+                          </p>
+                        )}
+                        {item.descriptionEn && (
+                          <p className="mt-1 text-xs text-red-900">{item.descriptionEn}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

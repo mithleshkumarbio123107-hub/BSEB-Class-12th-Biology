@@ -2,6 +2,7 @@ import type {
   ActiveAttemptResponse,
   AdminOverviewStats,
   AdminQuestionRecord,
+  AttemptAnswerSheet,
   AttemptResult,
   BilingualOption,
   ChapterSummary,
@@ -113,6 +114,12 @@ export async function submitQuizAttempt(
     }
   );
   return res.result;
+}
+
+export async function fetchAttemptAnswerSheet(attemptId: string): Promise<AttemptAnswerSheet> {
+  return requestJson<AttemptAnswerSheet>(
+    `/api/attempts/${encodeURIComponent(attemptId)}/answer-sheet`
+  );
 }
 
 // Admin Auth APIs

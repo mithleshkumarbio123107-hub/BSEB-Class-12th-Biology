@@ -16,6 +16,7 @@ import {
   verifyAdminPassword,
 } from './server/auth.ts';
 import {
+  buildAttemptAnswerSheet,
   buildAttemptResult,
   cryptoShuffle,
   db,
@@ -541,6 +542,33 @@ app.get('/api/attempts/:attemptId/result', (req: Request, res: Response) => {
     res.json({ result: buildAttemptResult(attempt, chapter) });
   } catch (err) {
     res.status(500).json({ error: 'Failed to load result.' });
+  }
+});
+
+app.get('/api/attempts/:attemptId/answer-sheet', (req: Request, res: Response) => {
+  try {
+    const attemptId = String(req.params.attemptId || '').trim();
+    const attempt = db
+      .prepare(`SELECT status FROM attempts WHERE id = ?`)
+      .get(attemptId) as { status: 'in_progress' | 'submitted' } | undefined;
+
+    if (!attempt) {
+      res.status(404).json({ error: 'Quiz attempt not found.' });
+      return;
+    }
+    if (attempt.status !== 'submitted') {
+      res.status(403).json({ error: 'Answer sheet is locked until the exam is submitted.' });
+      return;
+    }
+
+    const answerSheet = buildAttemptAnswerSheet(attemptId);
+    if (!answerSheet) {
+      res.status(404).json({ error: 'Answer sheet data not found.' });
+      return;
+    }
+    res.json(answerSheet);
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load answer sheet.' });
   }
 });
 
@@ -1274,6 +1302,18 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`BSEB Class 12 Biology Quiz Platform running on http://localhost:${PORT}`);
+
+    // On Render free tier, ping public /api/health every 12 minutes to reduce idle sleep
+    const renderUrl = process.env.RENDER_EXTERNAL_URL?.trim().replace(/\/+$/, '');
+    if (renderUrl) {
+      const intervalMs = 12 * 60 * 1000;
+      const keepAlive = setInterval(() => {
+        fetch(`${renderUrl}/api/health`).catch(() => {
+          // ignore transient network errors
+        });
+      }, intervalMs);
+      keepAlive.unref();
+    }
   });
 }
 

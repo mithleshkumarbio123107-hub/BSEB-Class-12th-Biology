@@ -10,6 +10,8 @@ import {
 import type {
   AdminOverviewStats,
   AdminQuestionRecord,
+  AnswerSheetItem,
+  AttemptAnswerSheet,
   AttemptResult,
   BilingualOption,
   ChapterSummary,
@@ -404,6 +406,133 @@ export function buildAttemptResult(attempt: AttemptDbRow, chapter: ChapterSummar
     timeTakenSeconds: attempt.time_taken_seconds,
     startedAt: attempt.started_at,
     submittedAt: attempt.submitted_at || new Date().toISOString(),
+  };
+}
+
+const OPTION_LABELS: Array<'A' | 'B' | 'C' | 'D'> = ['A', 'B', 'C', 'D'];
+
+function buildWrongAnswerDescription(
+  chapter: ChapterSummary,
+  questionEn: string,
+  questionHi: string,
+  correctLabel: 'A' | 'B' | 'C' | 'D',
+  correctOpt: BilingualOption,
+  selectedLabel: 'A' | 'B' | 'C' | 'D',
+  selectedOpt: BilingualOption
+): { descriptionEn: string; descriptionHi: string } {
+  const cleanQEn = questionEn.trim().replace(/[:?]+$/, '');
+  const cleanQHi = questionHi.trim().replace(/[?:।]+$/, '');
+
+  const descriptionEn = `You selected Option ${selectedLabel} (${selectedOpt.en}), which is incorrect. According to NCERT Class 12 Biology (Chapter ${chapter.chapterNumber}: ${chapter.titleEn}), the correct answer is Option ${correctLabel} (${correctOpt.en}). Concept check: For "${cleanQEn}", "${correctOpt.en}" is the scientifically accurate NCERT answer, whereas "${selectedOpt.en}" does not match this biological fact.`;
+
+  const descriptionHi = `आपने विकल्प ${selectedLabel} (${selectedOpt.hi}) चुना, जो गलत है। NCERT कक्षा 12 जीव विज्ञान (अध्याय ${chapter.chapterNumber}: ${chapter.titleHi}) के अनुसार सही उत्तर विकल्प ${correctLabel} (${correctOpt.hi}) है। व्याख्या: "${cleanQHi}" के लिए सही वैज्ञानिक तथ्य "${correctOpt.hi}" है, न कि "${selectedOpt.hi}"।`;
+
+  return { descriptionEn, descriptionHi };
+}
+
+/**
+ * Reconstructs the complete submitted answer sheet in the student's exact shuffled question
+ * and option order, including detailed NCERT descriptions for every wrongly selected answer.
+ * Strictly returns null if attempt does not exist or is not yet submitted.
+ */
+export function buildAttemptAnswerSheet(attemptId: string): AttemptAnswerSheet | null {
+  const attempt = db
+    .prepare(`SELECT * FROM attempts WHERE id = ?`)
+    .get(attemptId) as AttemptDbRow | undefined;
+  if (!attempt || attempt.status !== 'submitted') {
+    return null;
+  }
+
+  const chapter = getChapterById(attempt.chapter_id);
+  if (!chapter) return null;
+
+  const sequence = JSON.parse(attempt.question_sequence_json) as StoredSequenceItem[];
+  const storedResponses = JSON.parse(attempt.responses_json || '{}') as Record<string, number>;
+  const questionIds = sequence.map((s) => s.questionId);
+  const placeholders = questionIds.map(() => '?').join(',');
+  const rows =
+    questionIds.length > 0
+      ? (db
+          .prepare(`SELECT * FROM questions WHERE id IN (${placeholders})`)
+          .all(...questionIds) as QuestionDbRow[])
+      : [];
+  const rowMap = new Map(rows.map((r) => [r.id, r]));
+
+  const items: AnswerSheetItem[] = sequence.map((seqItem, idx) => {
+    const position = idx + 1;
+    const q = rowMap.get(seqItem.questionId);
+    const baseOptions: BilingualOption[] = q
+      ? [
+          { hi: q.option_a_hi, en: q.option_a_en },
+          { hi: q.option_b_hi, en: q.option_b_en },
+          { hi: q.option_c_hi, en: q.option_c_en },
+          { hi: q.option_d_hi, en: q.option_d_en },
+        ]
+      : [
+          { hi: 'विकल्प A', en: 'Option A' },
+          { hi: 'विकल्प B', en: 'Option B' },
+          { hi: 'विकल्प C', en: 'Option C' },
+          { hi: 'विकल्प D', en: 'Option D' },
+        ];
+
+    const shuffledOptions = seqItem.optionOrder.map((origIdx) => baseOptions[origIdx]);
+    const correctOriginalIdx = q ? q.correct_index : 0;
+    const mappedCorrectIdx = seqItem.optionOrder.indexOf(correctOriginalIdx);
+    const correctOptionIndex = mappedCorrectIdx >= 0 ? mappedCorrectIdx : 0;
+    const correctOptionLabel = OPTION_LABELS[correctOptionIndex];
+
+    const rawSelected = storedResponses[String(position)];
+    const selectedOptionIndex =
+      typeof rawSelected === 'number' &&
+      Number.isInteger(rawSelected) &&
+      rawSelected >= 0 &&
+      rawSelected <= 3
+        ? rawSelected
+        : null;
+    const selectedOptionLabel =
+      selectedOptionIndex !== null ? OPTION_LABELS[selectedOptionIndex] : null;
+
+    let outcome: 'correct' | 'wrong' | 'unattempted' = 'unattempted';
+    if (selectedOptionIndex !== null) {
+      outcome = selectedOptionIndex === correctOptionIndex ? 'correct' : 'wrong';
+    }
+
+    const questionEn = q?.question_en ?? '';
+    const questionHi = q?.question_hi ?? '';
+
+    const item: AnswerSheetItem = {
+      position,
+      questionId: seqItem.questionId,
+      questionHi,
+      questionEn,
+      options: shuffledOptions,
+      correctOptionIndex,
+      correctOptionLabel,
+      selectedOptionIndex,
+      selectedOptionLabel,
+      outcome,
+    };
+
+    if (outcome === 'wrong' && selectedOptionIndex !== null && selectedOptionLabel !== null) {
+      const desc = buildWrongAnswerDescription(
+        chapter,
+        questionEn,
+        questionHi,
+        correctOptionLabel,
+        shuffledOptions[correctOptionIndex],
+        selectedOptionLabel,
+        shuffledOptions[selectedOptionIndex]
+      );
+      item.descriptionEn = desc.descriptionEn;
+      item.descriptionHi = desc.descriptionHi;
+    }
+
+    return item;
+  });
+
+  return {
+    result: buildAttemptResult(attempt, chapter),
+    items,
   };
 }
 

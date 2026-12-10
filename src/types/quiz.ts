@@ -89,6 +89,26 @@ export interface AttemptResult {
   submittedAt: string;
 }
 
+export interface AnswerSheetItem {
+  position: number;
+  questionId: string;
+  questionHi: string;
+  questionEn: string;
+  options: BilingualOption[];
+  correctOptionIndex: number;
+  correctOptionLabel: 'A' | 'B' | 'C' | 'D';
+  selectedOptionIndex: number | null;
+  selectedOptionLabel: 'A' | 'B' | 'C' | 'D' | null;
+  outcome: 'correct' | 'wrong' | 'unattempted';
+  descriptionEn?: string;
+  descriptionHi?: string;
+}
+
+export interface AttemptAnswerSheet {
+  result: AttemptResult;
+  items: AnswerSheetItem[];
+}
+
 export interface AdminQuestionRecord {
   id: string;
   chapterId: string;
