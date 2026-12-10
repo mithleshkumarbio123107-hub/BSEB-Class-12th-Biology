@@ -24,13 +24,16 @@ import {
   generateAttemptId,
   getAdminOverviewStats,
   getAllChapters,
+  getCachedAnswerDescriptions,
   getChapterById,
   rowToAdminQuestion,
+  saveCachedAnswerDescription,
   seedInitialData,
   type AttemptDbRow,
   type QuestionDbRow,
   type StoredSequenceItem,
 } from './server/db.ts';
+import { generatePureAnswerDescription } from './server/geminiExplanations.ts';
 import { generateQuestionsFromNcertPdfs } from './server/geminiPdf.ts';
 import type {
   ActiveAttemptResponse,
@@ -571,6 +574,78 @@ app.get('/api/attempts/:attemptId/answer-sheet', (req: Request, res: Response) =
     res.status(500).json({ error: 'Failed to load answer sheet.' });
   }
 });
+
+app.get(
+  '/api/attempts/:attemptId/answer-sheet/:position/explain',
+  async (req: Request, res: Response) => {
+    try {
+      const attemptId = String(req.params.attemptId || '').trim();
+      const position = Number(req.params.position);
+      if (!Number.isInteger(position) || position < 1) {
+        res.status(400).json({ error: 'Invalid question number.' });
+        return;
+      }
+
+      const attempt = db
+        .prepare(`SELECT status, question_sequence_json FROM attempts WHERE id = ?`)
+        .get(attemptId) as { status: 'in_progress' | 'submitted'; question_sequence_json: string } | undefined;
+
+      if (!attempt) {
+        res.status(404).json({ error: 'Quiz attempt not found.' });
+        return;
+      }
+      if (attempt.status !== 'submitted') {
+        res.status(403).json({ error: 'Answer descriptions are locked until submission.' });
+        return;
+      }
+
+      const sequence = JSON.parse(attempt.question_sequence_json) as StoredSequenceItem[];
+      const seqItem = sequence[position - 1];
+      if (!seqItem) {
+        res.status(404).json({ error: 'Question not found in this attempt.' });
+        return;
+      }
+
+      const cached = getCachedAnswerDescriptions([seqItem.questionId]).get(seqItem.questionId);
+      if (cached) {
+        res.json({
+          answerDescEn: cached.answer_desc_en,
+          answerDescHi: cached.answer_desc_hi,
+        });
+        return;
+      }
+
+      const q = db
+        .prepare(`SELECT * FROM questions WHERE id = ?`)
+        .get(seqItem.questionId) as QuestionDbRow | undefined;
+      if (!q) {
+        res.status(404).json({ error: 'Question record not found.' });
+        return;
+      }
+
+      const baseOptions: BilingualOption[] = [
+        { hi: q.option_a_hi, en: q.option_a_en },
+        { hi: q.option_b_hi, en: q.option_b_en },
+        { hi: q.option_c_hi, en: q.option_c_en },
+        { hi: q.option_d_hi, en: q.option_d_en },
+      ];
+      const correctOpt = baseOptions[q.correct_index] || baseOptions[0];
+
+      const generated = await generatePureAnswerDescription({
+        questionEn: q.question_en,
+        questionHi: q.question_hi,
+        correctOptionEn: correctOpt.en,
+        correctOptionHi: correctOpt.hi,
+      });
+
+      saveCachedAnswerDescription(q.id, generated.answerDescEn, generated.answerDescHi);
+      res.json(generated);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to load answer description.';
+      res.status(500).json({ error: message });
+    }
+  }
+);
 
 // ============================
 // ADMIN AUTHENTICATION

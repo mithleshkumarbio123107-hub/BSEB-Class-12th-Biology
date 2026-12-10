@@ -10,7 +10,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useState } from 'react';
-import { fetchAttemptAnswerSheet } from '../lib/api';
+import { fetchAttemptAnswerSheet, fetchQuestionAnswerDescription } from '../lib/api';
 import {
   downloadAnswerSheetPdf,
   downloadResultPdf,
@@ -45,6 +45,9 @@ export function ResultMarksheet({
   const [showAnswerSheet, setShowAnswerSheet] = useState(false);
   const [sheetError, setSheetError] = useState<string | null>(null);
   const [sheetFilter, setSheetFilter] = useState<'all' | 'wrong' | 'correct' | 'unattempted'>('all');
+  const [openExplainPos, setOpenExplainPos] = useState<number | null>(null);
+  const [loadingExplainPos, setLoadingExplainPos] = useState<number | null>(null);
+  const [explainErrors, setExplainErrors] = useState<Record<number, string>>({});
 
   const handlePrint = () => {
     window.print();
@@ -79,12 +82,12 @@ export function ResultMarksheet({
     }
   };
 
-  const handleDownloadAnswerSheet = async () => {
+  const handleDownloadAnswerSheet = async (wrongOnly = false) => {
     setDownloadingSheet(true);
     try {
       const sheet = await ensureAnswerSheet();
       if (sheet) {
-        await downloadAnswerSheetPdf(sheet);
+        await downloadAnswerSheetPdf(sheet, { wrongOnly });
       }
     } finally {
       setDownloadingSheet(false);
@@ -99,6 +102,53 @@ export function ResultMarksheet({
     const sheet = await ensureAnswerSheet();
     if (sheet) {
       setShowAnswerSheet(true);
+    }
+  };
+
+  const handleBlueCorrectClick = async (position: number) => {
+    if (openExplainPos === position) {
+      setOpenExplainPos(null);
+      return;
+    }
+    setOpenExplainPos(position);
+
+    const existing = answerSheet?.items.find((i) => i.position === position);
+    if (existing && (existing.answerDescHi || existing.answerDescEn)) {
+      return;
+    }
+
+    setLoadingExplainPos(position);
+    setExplainErrors((prev) => {
+      const next = { ...prev };
+      delete next[position];
+      return next;
+    });
+
+    try {
+      const desc = await fetchQuestionAnswerDescription(result.attemptId, position);
+      setAnswerSheet((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          items: prev.items.map((item) =>
+            item.position === position
+              ? {
+                  ...item,
+                  answerDescEn: desc.answerDescEn,
+                  answerDescHi: desc.answerDescHi,
+                }
+              : item
+          ),
+        };
+      });
+    } catch (err) {
+      setExplainErrors((prev) => ({
+        ...prev,
+        [position]:
+          err instanceof Error ? err.message : 'Unable to load answer description right now.',
+      }));
+    } finally {
+      setLoadingExplainPos((cur) => (cur === position ? null : cur));
     }
   };
 
@@ -466,159 +516,184 @@ export function ResultMarksheet({
         </div>
       </article>
 
-      {/* Bilingual Question-wise Answer Sheet Review (Hidden when printing 1-page Marksheet) */}
+      {/* Compact Color-Coded A/B/C/D Answer Sheet (Hidden when printing 1-page Marksheet) */}
       {showAnswerSheet && answerSheet && (
         <section className="no-print mt-8 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-[#0F294A] px-5 py-4 text-white sm:px-6">
             <div>
               <h2 className="text-base font-bold sm:text-lg">
-                Student Answer Sheet &amp; Solution Key / छात्र उत्तर पुस्तिका
+                Answer Sheet / उत्तर पुस्तिका (A, B, C, D)
               </h2>
               <p className="text-xs text-blue-200">
-                Question number, correct option, your selected option, and NCERT explanation for
-                every wrong answer.
+                Blue विकल्प पर क्लिक करके केवल उसका सही उत्तर विवरण देखें।
               </p>
             </div>
-            <button
-              type="button"
-              disabled={downloadingSheet}
-              onClick={() => void handleDownloadAnswerSheet()}
-              className="touch-manipulation inline-flex items-center gap-2 rounded-lg bg-[#15803D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-65"
-            >
-              <Download className="h-4 w-4" />
-              <span>{downloadingSheet ? 'Preparing PDF...' : 'Download Answer Sheet PDF'}</span>
-            </button>
-          </div>
-
-          {/* Filter Strip */}
-          <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50 px-5 py-3 sm:px-6">
-            {(
-              [
-                { id: 'all', label: `All (${answerSheet.items.length})` },
-                { id: 'wrong', label: `Wrong (${result.incorrectAnswers})` },
-                { id: 'correct', label: `Correct (${result.correctAnswers})` },
-                { id: 'unattempted', label: `Unattempted (${result.unattemptedQuestions})` },
-              ] as const
-            ).map((tab) => (
+            <div className="flex flex-wrap items-center gap-2">
+              {result.incorrectAnswers > 0 && (
+                <button
+                  type="button"
+                  disabled={downloadingSheet}
+                  onClick={() => void handleDownloadAnswerSheet(true)}
+                  className="touch-manipulation inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-65"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Wrong Only PDF ({result.incorrectAnswers})</span>
+                </button>
+              )}
               <button
-                key={tab.id}
                 type="button"
-                onClick={() => setSheetFilter(tab.id)}
-                className={`touch-manipulation rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  sheetFilter === tab.id
-                    ? 'border-[#0F294A] bg-[#0F294A] text-white'
-                    : 'border-slate-300 bg-white text-slate-700 hover:bg-[#EBF4FF]'
-                }`}
+                disabled={downloadingSheet}
+                onClick={() => void handleDownloadAnswerSheet(false)}
+                className="touch-manipulation inline-flex items-center gap-2 rounded-lg bg-[#15803D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-65"
               >
-                {tab.label}
+                <Download className="h-4 w-4" />
+                <span>{downloadingSheet ? 'Preparing PDF...' : 'Download Answer Sheet PDF'}</span>
               </button>
-            ))}
+            </div>
           </div>
 
-          {/* Question Cards */}
-          <div className="divide-y divide-slate-200 px-5 py-4 sm:px-6">
+          {/* Color Legend + Filter Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-3 sm:px-6">
+            <div className="flex flex-wrap items-center gap-3 text-xs font-semibold text-slate-700">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="inline-block h-3.5 w-3.5 rounded-full bg-[#15803D]" />
+                <span>Correct (Selected)</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="inline-block h-3.5 w-3.5 rounded-full bg-[#2563EB]" />
+                <span>Correct Answer (Click)</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="inline-block h-3.5 w-3.5 rounded-full bg-[#DC2626]" />
+                <span>Wrong (Selected)</span>
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: `All (${answerSheet.items.length})` },
+                  { id: 'wrong', label: `Wrong (${result.incorrectAnswers})` },
+                  { id: 'correct', label: `Correct (${result.correctAnswers})` },
+                  { id: 'unattempted', label: `Skipped (${result.unattemptedQuestions})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setSheetFilter(tab.id)}
+                  className={`touch-manipulation rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                    sheetFilter === tab.id
+                      ? 'border-[#0F294A] bg-[#0F294A] text-white'
+                      : 'border-slate-300 bg-white text-slate-700 hover:bg-[#EBF4FF]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Clean OMR A, B, C, D Rows */}
+          <div className="p-4 sm:p-6">
             {filteredSheetItems.length === 0 ? (
               <p className="py-8 text-center text-sm text-slate-500">
                 No questions in this category.
               </p>
             ) : (
-              filteredSheetItems.map((item) => {
-                const correctOpt = item.options[item.correctOptionIndex];
-                const selectedOpt =
-                  item.selectedOptionIndex !== null ? item.options[item.selectedOptionIndex] : null;
-                return (
-                  <div key={item.questionId} className="space-y-3 py-4">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <p className="font-hindi text-sm font-bold text-[#0F294A] sm:text-base">
-                          प्रश्न {item.position}. {item.questionHi}
-                        </p>
-                        <p className="text-xs font-semibold text-slate-700 sm:text-sm">
-                          Q{item.position}. {item.questionEn}
-                        </p>
-                      </div>
-                      <span
-                        className={`shrink-0 rounded-md px-2.5 py-1 text-[11px] font-bold ${
-                          item.outcome === 'correct'
-                            ? 'bg-emerald-50 text-[#15803D]'
-                            : item.outcome === 'wrong'
-                              ? 'bg-red-50 text-red-700'
-                              : 'bg-slate-100 text-slate-600'
-                        }`}
-                      >
-                        {item.outcome === 'correct'
-                          ? 'CORRECT (+1)'
-                          : item.outcome === 'wrong'
-                            ? 'WRONG (0)'
-                            : 'UNATTEMPTED'}
-                      </span>
-                    </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {filteredSheetItems.map((item) => {
+                  const labels: Array<'A' | 'B' | 'C' | 'D'> = ['A', 'B', 'C', 'D'];
+                  const isExpanded = openExplainPos === item.position;
+                  const isLoadingExplain = loadingExplainPos === item.position;
+                  const explainErr = explainErrors[item.position];
+                  const correctOpt = item.options[item.correctOptionIndex];
 
-                    <div className="grid gap-2.5 text-xs sm:grid-cols-2 sm:text-sm">
-                      <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5">
-                        <p className="text-[11px] font-bold uppercase tracking-wider text-[#15803D]">
-                          Correct Option / सही विकल्प
-                        </p>
-                        <p className="font-hindi mt-1 font-bold text-[#0F294A]">
-                          Option {item.correctOptionLabel}: {correctOpt?.hi}
-                        </p>
-                        <p className="text-xs font-medium text-slate-700">{correctOpt?.en}</p>
+                  return (
+                    <div
+                      key={item.questionId}
+                      className="rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3"
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="tabular-nums min-w-[3.2rem] text-sm font-extrabold text-[#0F294A]">
+                          Q{item.position}
+                        </span>
+
+                        <div className="flex items-center gap-2.5">
+                          {labels.map((label, idx) => {
+                            const isCorrect = idx === item.correctOptionIndex;
+                            const isSelected = idx === item.selectedOptionIndex;
+
+                            const isGreen = isCorrect && isSelected;
+                            const isBlue = isCorrect && !isSelected;
+                            const isRed = !isCorrect && isSelected;
+
+                            if (isBlue) {
+                              return (
+                                <button
+                                  key={label}
+                                  type="button"
+                                  onClick={() => void handleBlueCorrectClick(item.position)}
+                                  title="Click to view Answer Description"
+                                  aria-expanded={isExpanded}
+                                  className={`touch-manipulation flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border-2 border-[#2563EB] bg-[#2563EB] text-xs font-extrabold text-white shadow-xs transition-transform hover:scale-105 hover:bg-[#1D4ED8] ${
+                                    isExpanded ? 'ring-2 ring-[#2563EB] ring-offset-2' : ''
+                                  }`}
+                                >
+                                  {label}
+                                </button>
+                              );
+                            }
+
+                            return (
+                              <span
+                                key={label}
+                                className={`flex h-9 w-9 select-none items-center justify-center rounded-full border-2 text-xs font-extrabold ${
+                                  isGreen
+                                    ? 'border-[#15803D] bg-[#15803D] text-white'
+                                    : isRed
+                                      ? 'border-[#DC2626] bg-[#DC2626] text-white'
+                                      : 'border-slate-300 bg-white text-slate-600'
+                                }`}
+                              >
+                                {label}
+                              </span>
+                            );
+                          })}
+                        </div>
                       </div>
 
-                      <div
-                        className={`rounded-lg border px-3.5 py-2.5 ${
-                          item.outcome === 'correct'
-                            ? 'border-emerald-200 bg-emerald-50/40'
-                            : item.outcome === 'wrong'
-                              ? 'border-red-200 bg-red-50/70'
-                              : 'border-slate-200 bg-slate-50'
-                        }`}
-                      >
-                        <p
-                          className={`text-[11px] font-bold uppercase tracking-wider ${
-                            item.outcome === 'correct'
-                              ? 'text-[#15803D]'
-                              : item.outcome === 'wrong'
-                                ? 'text-red-700'
-                                : 'text-slate-500'
-                          }`}
-                        >
-                          Your Selected Option / आपका चुना विकल्प
-                        </p>
-                        {selectedOpt && item.selectedOptionLabel ? (
-                          <>
-                            <p className="font-hindi mt-1 font-bold text-[#0F294A]">
-                              Option {item.selectedOptionLabel}: {selectedOpt.hi}
-                            </p>
-                            <p className="text-xs font-medium text-slate-700">{selectedOpt.en}</p>
-                          </>
-                        ) : (
-                          <p className="mt-1 font-semibold text-slate-500">
-                            Not Attempted / अनुत्तरित
+                      {/* Pure Answer Description Panel (Opens ONLY on clicking the Blue correct option) */}
+                      {isExpanded && (
+                        <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/80 px-3.5 py-2.5 text-xs leading-relaxed text-[#0F294A]">
+                          <p className="font-hindi font-bold text-[#1D4ED8]">
+                            {item.correctOptionLabel}. {correctOpt?.hi}{' '}
+                            {correctOpt?.en && correctOpt.en !== correctOpt.hi
+                              ? `(${correctOpt.en})`
+                              : ''}
                           </p>
-                        )}
-                      </div>
+                          {isLoadingExplain ? (
+                            <p className="mt-1.5 text-xs text-slate-600">Loading answer...</p>
+                          ) : explainErr ? (
+                            <p className="mt-1.5 text-xs text-red-700">{explainErr}</p>
+                          ) : (
+                            <>
+                              {item.answerDescHi && (
+                                <p className="font-hindi mt-1.5 text-sm font-medium text-[#0F294A]">
+                                  {item.answerDescHi}
+                                </p>
+                              )}
+                              {item.answerDescEn && (
+                                <p className="mt-1 text-xs text-slate-700">{item.answerDescEn}</p>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
                     </div>
-
-                    {/* Answer Description for Wrongly Selected Answers */}
-                    {item.outcome === 'wrong' && (item.descriptionHi || item.descriptionEn) && (
-                      <div className="rounded-lg border border-red-200 bg-red-50/60 px-4 py-3 text-xs leading-relaxed text-red-950">
-                        <p className="font-bold uppercase tracking-wider text-red-800">
-                          Answer Description / गलत उत्तर का विवरण:
-                        </p>
-                        {item.descriptionHi && (
-                          <p className="font-hindi mt-1 text-sm font-medium text-red-950">
-                            {item.descriptionHi}
-                          </p>
-                        )}
-                        {item.descriptionEn && (
-                          <p className="mt-1 text-xs text-red-900">{item.descriptionEn}</p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })
+                  );
+                })}
+              </div>
             )}
           </div>
         </section>

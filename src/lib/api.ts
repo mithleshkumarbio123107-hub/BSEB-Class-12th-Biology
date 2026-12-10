@@ -122,6 +122,15 @@ export async function fetchAttemptAnswerSheet(attemptId: string): Promise<Attemp
   );
 }
 
+export async function fetchQuestionAnswerDescription(
+  attemptId: string,
+  position: number
+): Promise<{ answerDescEn: string; answerDescHi: string }> {
+  return requestJson<{ answerDescEn: string; answerDescHi: string }>(
+    `/api/attempts/${encodeURIComponent(attemptId)}/answer-sheet/${position}/explain`
+  );
+}
+
 // Admin Auth APIs
 export async function fetchAdminAuthStatus(): Promise<{
   configured: boolean;

@@ -112,6 +112,13 @@ db.exec(`
     value TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS question_answer_descriptions (
+    question_id TEXT PRIMARY KEY,
+    answer_desc_en TEXT NOT NULL,
+    answer_desc_hi TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
 `);
 
 // Backwards-compatible migration for Pause & Resume columns
@@ -411,28 +418,46 @@ export function buildAttemptResult(attempt: AttemptDbRow, chapter: ChapterSummar
 
 const OPTION_LABELS: Array<'A' | 'B' | 'C' | 'D'> = ['A', 'B', 'C', 'D'];
 
-function buildWrongAnswerDescription(
-  chapter: ChapterSummary,
-  questionEn: string,
-  questionHi: string,
-  correctLabel: 'A' | 'B' | 'C' | 'D',
-  correctOpt: BilingualOption,
-  selectedLabel: 'A' | 'B' | 'C' | 'D',
-  selectedOpt: BilingualOption
-): { descriptionEn: string; descriptionHi: string } {
-  const cleanQEn = questionEn.trim().replace(/[:?]+$/, '');
-  const cleanQHi = questionHi.trim().replace(/[?:।]+$/, '');
+export interface CachedAnswerDescriptionRow {
+  question_id: string;
+  answer_desc_en: string;
+  answer_desc_hi: string;
+}
 
-  const descriptionEn = `You selected Option ${selectedLabel} (${selectedOpt.en}), which is incorrect. According to NCERT Class 12 Biology (Chapter ${chapter.chapterNumber}: ${chapter.titleEn}), the correct answer is Option ${correctLabel} (${correctOpt.en}). Concept check: For "${cleanQEn}", "${correctOpt.en}" is the scientifically accurate NCERT answer, whereas "${selectedOpt.en}" does not match this biological fact.`;
+export function getCachedAnswerDescriptions(
+  questionIds: string[]
+): Map<string, CachedAnswerDescriptionRow> {
+  const map = new Map<string, CachedAnswerDescriptionRow>();
+  if (questionIds.length === 0) return map;
+  const uniqueIds = Array.from(new Set(questionIds));
+  const placeholders = uniqueIds.map(() => '?').join(',');
+  const rows = db
+    .prepare(`SELECT * FROM question_answer_descriptions WHERE question_id IN (${placeholders})`)
+    .all(...uniqueIds) as CachedAnswerDescriptionRow[];
+  for (const row of rows) {
+    map.set(row.question_id, row);
+  }
+  return map;
+}
 
-  const descriptionHi = `आपने विकल्प ${selectedLabel} (${selectedOpt.hi}) चुना, जो गलत है। NCERT कक्षा 12 जीव विज्ञान (अध्याय ${chapter.chapterNumber}: ${chapter.titleHi}) के अनुसार सही उत्तर विकल्प ${correctLabel} (${correctOpt.hi}) है। व्याख्या: "${cleanQHi}" के लिए सही वैज्ञानिक तथ्य "${correctOpt.hi}" है, न कि "${selectedOpt.hi}"।`;
-
-  return { descriptionEn, descriptionHi };
+export function saveCachedAnswerDescription(
+  questionId: string,
+  answerDescEn: string,
+  answerDescHi: string
+): void {
+  const now = new Date().toISOString();
+  db.prepare(
+    `
+    INSERT OR REPLACE INTO question_answer_descriptions (
+      question_id, answer_desc_en, answer_desc_hi, created_at
+    ) VALUES (?, ?, ?, ?)
+    `
+  ).run(questionId, answerDescEn, answerDescHi, now);
 }
 
 /**
  * Reconstructs the complete submitted answer sheet in the student's exact shuffled question
- * and option order, including detailed NCERT descriptions for every wrongly selected answer.
+ * and option order, attaching any already-cached pure answer descriptions.
  * Strictly returns null if attempt does not exist or is not yet submitted.
  */
 export function buildAttemptAnswerSheet(attemptId: string): AttemptAnswerSheet | null {
@@ -457,6 +482,7 @@ export function buildAttemptAnswerSheet(attemptId: string): AttemptAnswerSheet |
           .all(...questionIds) as QuestionDbRow[])
       : [];
   const rowMap = new Map(rows.map((r) => [r.id, r]));
+  const descMap = getCachedAnswerDescriptions(questionIds);
 
   const items: AnswerSheetItem[] = sequence.map((seqItem, idx) => {
     const position = idx + 1;
@@ -497,37 +523,22 @@ export function buildAttemptAnswerSheet(attemptId: string): AttemptAnswerSheet |
       outcome = selectedOptionIndex === correctOptionIndex ? 'correct' : 'wrong';
     }
 
-    const questionEn = q?.question_en ?? '';
-    const questionHi = q?.question_hi ?? '';
+    const cachedDesc = descMap.get(seqItem.questionId);
 
-    const item: AnswerSheetItem = {
+    return {
       position,
       questionId: seqItem.questionId,
-      questionHi,
-      questionEn,
+      questionHi: q?.question_hi ?? '',
+      questionEn: q?.question_en ?? '',
       options: shuffledOptions,
       correctOptionIndex,
       correctOptionLabel,
       selectedOptionIndex,
       selectedOptionLabel,
       outcome,
+      answerDescEn: cachedDesc?.answer_desc_en,
+      answerDescHi: cachedDesc?.answer_desc_hi,
     };
-
-    if (outcome === 'wrong' && selectedOptionIndex !== null && selectedOptionLabel !== null) {
-      const desc = buildWrongAnswerDescription(
-        chapter,
-        questionEn,
-        questionHi,
-        correctOptionLabel,
-        shuffledOptions[correctOptionIndex],
-        selectedOptionLabel,
-        shuffledOptions[selectedOptionIndex]
-      );
-      item.descriptionEn = desc.descriptionEn;
-      item.descriptionHi = desc.descriptionHi;
-    }
-
-    return item;
   });
 
   return {

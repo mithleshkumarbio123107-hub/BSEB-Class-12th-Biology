@@ -100,8 +100,8 @@ export interface AnswerSheetItem {
   selectedOptionIndex: number | null;
   selectedOptionLabel: 'A' | 'B' | 'C' | 'D' | null;
   outcome: 'correct' | 'wrong' | 'unattempted';
-  descriptionEn?: string;
-  descriptionHi?: string;
+  answerDescEn?: string;
+  answerDescHi?: string;
 }
 
 export interface AttemptAnswerSheet {

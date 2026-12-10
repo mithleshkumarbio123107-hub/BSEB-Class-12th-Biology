@@ -293,15 +293,21 @@ function pdfSafeText(text: string): string {
 }
 
 /**
- * Generates a complete multi-page A4 Answer Sheet PDF with:
- * - Question Number & Question Text
- * - Correct Option
- * - Student's Selected Option (or Not Attempted)
- * - Detailed NCERT Answer Description for every wrongly selected answer
+ * Generates a clean OMR-style A4 Answer Sheet PDF with ONLY Question Number + A, B, C, D circles:
+ * - GREEN  = Correct option selected by student
+ * - BLUE   = Correct option (when student picked wrong or skipped)
+ * - RED    = Wrong option selected by student
+ * Followed by pure answer-only descriptions for wrong/blue questions (no filler text).
  */
-export async function downloadAnswerSheetPdf(answerSheet: AttemptAnswerSheet): Promise<void> {
+export async function downloadAnswerSheetPdf(
+  answerSheet: AttemptAnswerSheet,
+  options: { wrongOnly?: boolean } = {}
+): Promise<void> {
   const { jsPDF } = await import('jspdf');
-  const { result, items } = answerSheet;
+  const { result } = answerSheet;
+  const items = options.wrongOnly
+    ? answerSheet.items.filter((i) => i.outcome === 'wrong')
+    : answerSheet.items;
 
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -314,6 +320,7 @@ export async function downloadAnswerSheetPdf(answerSheet: AttemptAnswerSheet): P
   const margin = 14;
   const contentWidth = pageWidth - margin * 2;
   const bottomLimit = pageHeight - 18;
+  const optionLabels = ['A', 'B', 'C', 'D'];
 
   const drawPageChrome = (pageNum: number, isFirst: boolean) => {
     doc.setDrawColor(203, 213, 225);
@@ -322,18 +329,18 @@ export async function downloadAnswerSheetPdf(answerSheet: AttemptAnswerSheet): P
 
     if (!isFirst) {
       doc.setFillColor(15, 41, 74);
-      doc.rect(margin, 11, contentWidth, 9, 'F');
+      doc.rect(margin, 11, contentWidth, 8.5, 'F');
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8.5);
+      doc.setFontSize(8.3);
       doc.setTextColor(255, 255, 255);
       doc.text(
         pdfSafeText(
           `STUDENT COACHING INSTITUTE, GYANIMORE  |  Answer Sheet: Ch ${result.chapterNumber} (${result.studentName})`
         ),
         margin + 3,
-        16.8
+        16.5
       );
-      doc.text(`Page ${pageNum}`, pageWidth - margin - 3, 16.8, { align: 'right' });
+      doc.text(`Page ${pageNum}`, pageWidth - margin - 3, 16.5, { align: 'right' });
     }
 
     doc.setFont('helvetica', 'normal');
@@ -352,206 +359,191 @@ export async function downloadAnswerSheetPdf(answerSheet: AttemptAnswerSheet): P
   let pageNumber = 1;
   drawPageChrome(pageNumber, true);
 
-  // Page 1 Official Header Banner
+  // Page 1 Header Banner
   doc.setFillColor(15, 41, 74);
-  doc.rect(margin, 12, contentWidth, 30, 'F');
+  doc.rect(margin, 12, contentWidth, 28, 'F');
 
   doc.setTextColor(110, 231, 183);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
-  doc.text('STUDENT COACHING INSTITUTE, GYANIMORE', pageWidth / 2, 18.5, { align: 'center' });
+  doc.text('STUDENT COACHING INSTITUTE, GYANIMORE', pageWidth / 2, 18.2, { align: 'center' });
 
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(12.5);
-  doc.text('BSEB CLASS 12 BIOLOGY — STUDENT ANSWER SHEET', pageWidth / 2, 25.5, {
-    align: 'center',
-  });
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(219, 234, 254);
   doc.text(
-    'Director: Mr. Vishwajeet Kumar  |  Incharge: Mr. Mithlesh Kumar  |  Question-wise Response & Solution Key',
+    options.wrongOnly
+      ? 'BSEB CLASS 12 BIOLOGY - WRONG ANSWERS SHEET'
+      : 'BSEB CLASS 12 BIOLOGY - STUDENT ANSWER SHEET',
     pageWidth / 2,
-    32,
+    25,
     { align: 'center' }
-  );
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.setTextColor(255, 255, 255);
-  doc.text(
-    pdfSafeText(
-      `Chapter ${result.chapterNumber}: ${result.chapterTitleEn}  |  Attempt ID: ${result.attemptId}`
-    ),
-    pageWidth / 2,
-    38.5,
-    { align: 'center' }
-  );
-
-  // Student & Score Summary Box
-  let y = 46;
-  doc.setFillColor(235, 244, 255);
-  doc.setDrawColor(191, 219, 254);
-  doc.setLineWidth(0.35);
-  doc.rect(margin, y, contentWidth, 18, 'FD');
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.setTextColor(15, 41, 74);
-  doc.text(pdfSafeText(`Student: ${result.studentName}`), margin + 3.5, y + 5.8);
-  doc.text(pdfSafeText(`Institute: ${result.instituteName}`), margin + 78, y + 5.8);
-  doc.text(
-    `Score: ${result.marksObtained}/${result.totalMarks} (${result.percentage.toFixed(2)}% - ${result.status})`,
-    pageWidth - margin - 3.5,
-    y + 5.8,
-    { align: 'right' }
   );
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.2);
-  doc.setTextColor(30, 41, 59);
+  doc.setTextColor(219, 234, 254);
   doc.text(
-    `Total: ${result.totalQuestions}   |   Correct: ${result.correctAnswers}   |   Wrong: ${result.incorrectAnswers}   |   Unattempted: ${result.unattemptedQuestions}`,
-    margin + 3.5,
-    y + 12.8
-  );
-  doc.text(
-    `Submitted: ${pdfSafeText(formatSubmittedDateTime(result.submittedAt))}`,
-    pageWidth - margin - 3.5,
-    y + 12.8,
-    { align: 'right' }
+    pdfSafeText(
+      `Director: Mr. Vishwajeet Kumar  |  Incharge: Mr. Mithlesh Kumar  |  Chapter ${result.chapterNumber}: ${result.chapterTitleEn}`
+    ),
+    pageWidth / 2,
+    31.5,
+    { align: 'center' }
   );
 
-  y += 23;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.2);
+  doc.setTextColor(255, 255, 255);
+  doc.text(
+    pdfSafeText(
+      `Student: ${result.studentName}  |  Score: ${result.marksObtained}/${result.totalMarks} (${result.percentage.toFixed(2)}% - ${result.status})  |  Ref: ${result.attemptId}`
+    ),
+    pageWidth / 2,
+    37.2,
+    { align: 'center' }
+  );
 
-  const ensureSpace = (neededHeight: number) => {
-    if (y + neededHeight > bottomLimit) {
+  // Color Legend Bar
+  let y = 43.5;
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(0.3);
+  doc.rect(margin, y, contentWidth, 9, 'FD');
+
+  doc.setFillColor(21, 128, 61);
+  doc.circle(margin + 6, y + 4.5, 2.2, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(15, 41, 74);
+  doc.text('Green = Correct (Selected)', margin + 10, y + 5.5);
+
+  doc.setFillColor(37, 99, 235);
+  doc.circle(margin + 64, y + 4.5, 2.2, 'F');
+  doc.text('Blue = Correct Answer', margin + 68, y + 5.5);
+
+  doc.setFillColor(220, 38, 38);
+  doc.circle(margin + 116, y + 4.5, 2.2, 'F');
+  doc.text('Red = Wrong (Selected)', margin + 120, y + 5.5);
+
+  y += 13;
+
+  // 3-Column OMR Grid of Q# + [A] [B] [C] [D]
+  const cols = 3;
+  const colGap = 4;
+  const colWidth = (contentWidth - colGap * (cols - 1)) / cols;
+  const rowHeight = 9.5;
+  const rowsPerColBlock = Math.ceil(items.length / cols);
+
+  // Render in clean horizontal rows across 3 columns so pagination is super crisp
+  let idx = 0;
+  while (idx < items.length) {
+    if (y + rowHeight > bottomLimit) {
       doc.addPage();
       pageNumber += 1;
       drawPageChrome(pageNumber, false);
       y = 24;
     }
-  };
 
-  for (const item of items) {
-    const correctOptText = pdfSafeText(
-      `${item.correctOptionLabel}) ${item.options[item.correctOptionIndex]?.en || ''}`
-    );
-    const selectedOptText =
-      item.selectedOptionIndex !== null && item.selectedOptionLabel !== null
-        ? pdfSafeText(
-            `${item.selectedOptionLabel}) ${item.options[item.selectedOptionIndex]?.en || ''}`
-          )
-        : 'Not Attempted';
+    for (let c = 0; c < cols && idx < items.length; c++) {
+      const item = items[idx++];
+      const cellX = margin + c * (colWidth + colGap);
 
-    const qLines = doc.splitTextToSize(
-      pdfSafeText(`Q${item.position}. ${item.questionEn}`),
-      contentWidth - 32
-    );
-    const correctLines = doc.splitTextToSize(`Correct Option: ${correctOptText}`, contentWidth - 8);
-    const selectedLines = doc.splitTextToSize(
-      `Student Selected: ${selectedOptText}`,
-      contentWidth - 8
-    );
-    const descLines =
-      item.outcome === 'wrong' && item.descriptionEn
-        ? doc.splitTextToSize(
-            pdfSafeText(`Answer Description: ${item.descriptionEn}`),
-            contentWidth - 10
-          )
-        : [];
-
-    const lineH = 4.2;
-    const descBoxH = descLines.length > 0 ? descLines.length * 4 + 5.5 : 0;
-    const cardH =
-      4 +
-      qLines.length * lineH +
-      2 +
-      correctLines.length * lineH +
-      selectedLines.length * lineH +
-      (descBoxH > 0 ? descBoxH + 2.5 : 0) +
-      3;
-
-    ensureSpace(cardH + 2.5);
-
-    // Card Background & Border by outcome
-    if (item.outcome === 'wrong') {
-      doc.setFillColor(255, 250, 250);
-      doc.setDrawColor(252, 165, 165);
-    } else if (item.outcome === 'correct') {
-      doc.setFillColor(247, 254, 249);
-      doc.setDrawColor(187, 247, 208);
-    } else {
-      doc.setFillColor(248, 250, 252);
+      doc.setFillColor(255, 255, 255);
       doc.setDrawColor(226, 232, 240);
-    }
-    doc.setLineWidth(0.35);
-    doc.rect(margin, y, contentWidth, cardH, 'FD');
-
-    // Status Tag (top right)
-    const statusLabel =
-      item.outcome === 'correct'
-        ? 'CORRECT (+1)'
-        : item.outcome === 'wrong'
-          ? 'WRONG (0)'
-          : 'UNATTEMPTED';
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
-    if (item.outcome === 'correct') {
-      doc.setTextColor(21, 128, 61);
-    } else if (item.outcome === 'wrong') {
-      doc.setTextColor(185, 28, 28);
-    } else {
-      doc.setTextColor(100, 116, 139);
-    }
-    doc.text(statusLabel, pageWidth - margin - 3.5, y + 5.5, { align: 'right' });
-
-    // Question Number & Text
-    let curY = y + 5.5;
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.8);
-    doc.setTextColor(15, 41, 74);
-    doc.text(qLines, margin + 3.5, curY);
-    curY += qLines.length * lineH + 1.5;
-
-    // Correct Option
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.3);
-    doc.setTextColor(21, 128, 61);
-    doc.text(correctLines, margin + 4, curY);
-    curY += correctLines.length * lineH;
-
-    // Student Selected Option
-    doc.setFont('helvetica', item.outcome === 'unattempted' ? 'normal' : 'bold');
-    doc.setFontSize(8.3);
-    if (item.outcome === 'correct') {
-      doc.setTextColor(21, 128, 61);
-    } else if (item.outcome === 'wrong') {
-      doc.setTextColor(185, 28, 28);
-    } else {
-      doc.setTextColor(100, 116, 139);
-    }
-    doc.text(selectedLines, margin + 4, curY);
-    curY += selectedLines.length * lineH;
-
-    // Wrong Answer Description Box
-    if (descLines.length > 0) {
-      curY += 1;
-      doc.setFillColor(254, 242, 242);
-      doc.setDrawColor(248, 113, 113);
       doc.setLineWidth(0.25);
-      doc.rect(margin + 3.5, curY - 2.5, contentWidth - 7, descBoxH, 'FD');
+      doc.roundedRect(cellX, y, colWidth, rowHeight - 1.2, 1.5, 1.5, 'FD');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.2);
+      doc.setTextColor(15, 41, 74);
+      doc.text(`Q${item.position}`, cellX + 3, y + 5.4);
+
+      const startBubbleX = cellX + 18;
+      const bubbleGap = 9.5;
+      for (let optIdx = 0; optIdx < 4; optIdx++) {
+        const cx = startBubbleX + optIdx * bubbleGap;
+        const cy = y + 4.2;
+        const isCorrect = optIdx === item.correctOptionIndex;
+        const isSelected = optIdx === item.selectedOptionIndex;
+        const isGreen = isCorrect && isSelected;
+        const isBlue = isCorrect && !isSelected;
+        const isRed = !isCorrect && isSelected;
+
+        if (isGreen) {
+          doc.setFillColor(21, 128, 61);
+          doc.setDrawColor(21, 128, 61);
+          doc.circle(cx, cy, 3.1, 'FD');
+          doc.setTextColor(255, 255, 255);
+        } else if (isBlue) {
+          doc.setFillColor(37, 99, 235);
+          doc.setDrawColor(37, 99, 235);
+          doc.circle(cx, cy, 3.1, 'FD');
+          doc.setTextColor(255, 255, 255);
+        } else if (isRed) {
+          doc.setFillColor(220, 38, 38);
+          doc.setDrawColor(220, 38, 38);
+          doc.circle(cx, cy, 3.1, 'FD');
+          doc.setTextColor(255, 255, 255);
+        } else {
+          doc.setFillColor(255, 255, 255);
+          doc.setDrawColor(203, 213, 225);
+          doc.circle(cx, cy, 3.1, 'FD');
+          doc.setTextColor(100, 116, 139);
+        }
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.5);
+        doc.text(optionLabels[optIdx], cx, cy + 1.1, { align: 'center' });
+      }
+    }
+
+    y += rowHeight;
+  }
+
+  // Pure Answer Key Notes for Blue (Correct Unselected / Wrong) items
+  const blueItems = items.filter((i) => i.selectedOptionIndex !== i.correctOptionIndex);
+  if (blueItems.length > 0 && rowsPerColBlock > 0) {
+    y += 4;
+    if (y + 18 > bottomLimit) {
+      doc.addPage();
+      pageNumber += 1;
+      drawPageChrome(pageNumber, false);
+      y = 24;
+    }
+
+    doc.setFillColor(37, 99, 235);
+    doc.rect(margin, y, contentWidth, 7.5, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(255, 255, 255);
+    doc.text('ANSWER KEY (BLUE OPTIONS - PURE ANSWERS)', margin + 3.5, y + 5.2);
+    y += 10.5;
+
+    for (const item of blueItems) {
+      const correctOptEn = pdfSafeText(item.options[item.correctOptionIndex]?.en || '');
+      const pureLine = item.answerDescEn
+        ? `Q${item.position} (${item.correctOptionLabel}): ${correctOptEn} - ${pdfSafeText(item.answerDescEn)}`
+        : `Q${item.position} (${item.correctOptionLabel}): ${correctOptEn}`;
+
+      const wrapped = doc.splitTextToSize(pureLine, contentWidth - 6);
+      const blockH = wrapped.length * 4 + 2.5;
+
+      if (y + blockH > bottomLimit) {
+        doc.addPage();
+        pageNumber += 1;
+        drawPageChrome(pageNumber, false);
+        y = 24;
+      }
 
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.9);
-      doc.setTextColor(127, 29, 29);
-      doc.text(descLines, margin + 5.5, curY + 1.5);
+      doc.setFontSize(8.1);
+      doc.setTextColor(15, 41, 74);
+      doc.text(wrapped, margin + 2.5, y);
+      y += blockH;
     }
-
-    y += cardH + 2.5;
   }
 
   const safeStudent = result.studentName.replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 30) || 'Student';
-  doc.save(`BSEB_Class12_Biology_Ch${result.chapterNumber}_AnswerSheet_${safeStudent}.pdf`);
+  const suffix = options.wrongOnly ? 'WrongAnswers' : 'AnswerSheet';
+  doc.save(`BSEB_Class12_Biology_Ch${result.chapterNumber}_${suffix}_${safeStudent}.pdf`);
 }
