@@ -19,6 +19,23 @@ export function formatSubmittedDateTime(iso: string): string {
   });
 }
 
+function triggerPdfDownload(doc: { output: (type: 'blob') => Blob; save: (name: string) => void }, filename: string): void {
+  try {
+    const blob = doc.output('blob');
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.rel = 'noopener';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  } catch {
+    doc.save(filename);
+  }
+}
+
 /**
  * Generates an official A4 PDF marksheet for direct download.
  * Dynamically imports jsPDF on demand to keep initial page load ultra-light.
@@ -273,7 +290,7 @@ export async function downloadResultPdf(result: AttemptResult): Promise<void> {
   );
 
   const safeStudent = result.studentName.replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 30) || 'Student';
-  doc.save(`BSEB_Class12_Biology_Ch${result.chapterNumber}_${safeStudent}.pdf`);
+  triggerPdfDownload(doc, `BSEB_Class12_Biology_Ch${result.chapterNumber}_${safeStudent}.pdf`);
 }
 
 function pdfSafeText(text: string): string {
@@ -545,5 +562,8 @@ export async function downloadAnswerSheetPdf(
 
   const safeStudent = result.studentName.replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 30) || 'Student';
   const suffix = options.wrongOnly ? 'WrongAnswers' : 'AnswerSheet';
-  doc.save(`BSEB_Class12_Biology_Ch${result.chapterNumber}_${suffix}_${safeStudent}.pdf`);
+  triggerPdfDownload(
+    doc,
+    `BSEB_Class12_Biology_Ch${result.chapterNumber}_${suffix}_${safeStudent}.pdf`
+  );
 }

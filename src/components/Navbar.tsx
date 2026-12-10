@@ -8,6 +8,7 @@ interface NavbarProps {
   onNavigate: (route: ActiveRoute) => void;
   onJumpToChapters: () => void;
   onJumpToRules: () => void;
+  onJumpToAnswerSheet: () => void;
 }
 
 export function Navbar({
@@ -15,6 +16,7 @@ export function Navbar({
   onNavigate,
   onJumpToChapters,
   onJumpToRules,
+  onJumpToAnswerSheet,
 }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -52,6 +54,17 @@ export function Navbar({
             }`}
           >
             Chapters
+          </button>
+          <button
+            type="button"
+            onClick={onJumpToAnswerSheet}
+            className={`text-sm font-medium transition-colors ${
+              activeRoute === 'result'
+                ? 'text-[#0F294A] underline decoration-[#15803D] decoration-2 underline-offset-8'
+                : 'text-slate-600 hover:text-[#0F294A]'
+            }`}
+          >
+            Answer Sheet
           </button>
           <button
             type="button"
@@ -93,6 +106,13 @@ export function Navbar({
               className="rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-[#0F294A] hover:bg-[#EBF4FF]"
             >
               Chapters / अध्याय चुनें
+            </button>
+            <button
+              type="button"
+              onClick={() => handleLink(onJumpToAnswerSheet)}
+              className="rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-[#1E4E86] hover:bg-[#EBF4FF]"
+            >
+              Answer Sheet / उत्तर पुस्तिका डाउनलोड
             </button>
             <button
               type="button"

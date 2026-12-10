@@ -9,7 +9,7 @@ import {
   RotateCw,
   XCircle,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { fetchAttemptAnswerSheet, fetchQuestionAnswerDescription } from '../lib/api';
 import {
   downloadAnswerSheetPdf,
@@ -42,21 +42,59 @@ export function ResultMarksheet({
   const [answerSheet, setAnswerSheet] = useState<AttemptAnswerSheet | null>(null);
   const [loadingSheet, setLoadingSheet] = useState(false);
   const [downloadingSheet, setDownloadingSheet] = useState(false);
-  const [showAnswerSheet, setShowAnswerSheet] = useState(false);
+  const [showAnswerSheet, setShowAnswerSheet] = useState(true);
   const [sheetError, setSheetError] = useState<string | null>(null);
   const [sheetFilter, setSheetFilter] = useState<'all' | 'wrong' | 'correct' | 'unattempted'>('all');
   const [openExplainPos, setOpenExplainPos] = useState<number | null>(null);
   const [loadingExplainPos, setLoadingExplainPos] = useState<number | null>(null);
   const [explainErrors, setExplainErrors] = useState<Record<number, string>>({});
 
+  useEffect(() => {
+    let active = true;
+    setAnswerSheet(null);
+    setSheetError(null);
+    setOpenExplainPos(null);
+    setLoadingSheet(true);
+
+    fetchAttemptAnswerSheet(result.attemptId)
+      .then((data) => {
+        if (active) {
+          setAnswerSheet(data);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setSheetError(
+            err instanceof Error
+              ? err.message
+              : 'Unable to load Answer Sheet for this attempt right now.'
+          );
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setLoadingSheet(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [result.attemptId]);
+
   const handlePrint = () => {
     window.print();
   };
 
   const handleDownloadPdf = async () => {
+    setSheetError(null);
     setDownloadingPdf(true);
     try {
       await downloadResultPdf(result);
+    } catch (err) {
+      setSheetError(
+        err instanceof Error ? err.message : 'Unable to download Marksheet PDF right now.'
+      );
     } finally {
       setDownloadingPdf(false);
     }
@@ -83,12 +121,17 @@ export function ResultMarksheet({
   };
 
   const handleDownloadAnswerSheet = async (wrongOnly = false) => {
+    setSheetError(null);
     setDownloadingSheet(true);
     try {
       const sheet = await ensureAnswerSheet();
       if (sheet) {
         await downloadAnswerSheetPdf(sheet, { wrongOnly });
       }
+    } catch (err) {
+      setSheetError(
+        err instanceof Error ? err.message : 'Unable to download Answer Sheet PDF right now.'
+      );
     } finally {
       setDownloadingSheet(false);
     }
@@ -516,10 +559,21 @@ export function ResultMarksheet({
         </div>
       </article>
 
-      {/* Compact Color-Coded A/B/C/D Answer Sheet (Hidden when printing 1-page Marksheet) */}
-      {showAnswerSheet && answerSheet && (
-        <section className="no-print mt-8 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-[#0F294A] px-5 py-4 text-white sm:px-6">
+      {/* Compact Color-Coded A/B/C/D Answer Sheet (Auto-shown below Marksheet, hidden when printing 1-page Marksheet) */}
+      {showAnswerSheet && (
+        <section
+          id="answer-sheet-section"
+          className="no-print mt-8 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+        >
+          {!answerSheet ? (
+            <div className="px-6 py-8 text-center text-sm font-medium text-slate-600">
+              {loadingSheet
+                ? 'Loading Answer Sheet / उत्तर पुस्तिका लोड हो रही है...'
+                : sheetError || 'Answer Sheet unavailable.'}
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-[#0F294A] px-5 py-4 text-white sm:px-6">
             <div>
               <h2 className="text-base font-bold sm:text-lg">
                 Answer Sheet / उत्तर पुस्तिका (A, B, C, D)
@@ -696,6 +750,8 @@ export function ResultMarksheet({
               </div>
             )}
           </div>
+            </>
+          )}
         </section>
       )}
     </div>

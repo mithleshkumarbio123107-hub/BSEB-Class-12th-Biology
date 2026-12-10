@@ -7,6 +7,7 @@ import type {
   AttemptResult,
   ChapterSummary,
   PausedAttemptSummary,
+  RecentSubmittedAttempt,
   StudentRegistrationData,
 } from './types/quiz';
 
@@ -36,6 +37,18 @@ function RouteLoadingFallback() {
 
 const SESSION_ATTEMPT_KEY = 'bseb_active_attempt_id';
 const PAUSED_ATTEMPT_KEY = 'bseb_paused_attempt_summary';
+const RECENT_RESULTS_KEY = 'bseb_recent_results';
+
+function loadRecentResults(): RecentSubmittedAttempt[] {
+  try {
+    const raw = localStorage.getItem(RECENT_RESULTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as RecentSubmittedAttempt[]) : [];
+  } catch {
+    return [];
+  }
+}
 
 export default function App() {
   const [route, setRoute] = useState<ActiveRoute>('home');
@@ -57,7 +70,34 @@ export default function App() {
   const [completedResult, setCompletedResult] = useState<AttemptResult | null>(null);
   const [resumeAttemptId, setResumeAttemptId] = useState<string | null>(null);
   const [pausedSummary, setPausedSummary] = useState<PausedAttemptSummary | null>(null);
+  const [recentResults, setRecentResults] = useState<RecentSubmittedAttempt[]>(() =>
+    loadRecentResults()
+  );
   const [resumeError, setResumeError] = useState<string | null>(null);
+
+  const rememberSubmittedResult = useCallback((res: AttemptResult) => {
+    const entry: RecentSubmittedAttempt = {
+      attemptId: res.attemptId,
+      studentName: res.studentName,
+      chapterNumber: res.chapterNumber,
+      chapterTitleEn: res.chapterTitleEn,
+      chapterTitleHi: res.chapterTitleHi,
+      marksObtained: res.marksObtained,
+      totalMarks: res.totalMarks,
+      percentage: res.percentage,
+      status: res.status,
+      submittedAt: res.submittedAt,
+    };
+    setRecentResults((prev) => {
+      const next = [entry, ...prev.filter((r) => r.attemptId !== res.attemptId)].slice(0, 6);
+      try {
+        localStorage.setItem(RECENT_RESULTS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
 
   const loadChapters = useCallback(async () => {
     setLoadingChapters(true);
@@ -94,6 +134,7 @@ export default function App() {
       const data = await fetchAttempt(attemptId);
       if (data.status === 'submitted' && 'result' in data) {
         setCompletedResult(data.result);
+        rememberSubmittedResult(data.result);
         setActiveAttempt(null);
         setResumeAttemptId(null);
         setPausedSummary(null);
@@ -124,7 +165,7 @@ export default function App() {
       }
       syncUrlAttempt(null);
     }
-  }, []);
+  }, [rememberSubmittedResult]);
 
   useEffect(() => {
     void loadChapters();
@@ -202,6 +243,7 @@ export default function App() {
   const handleExamSubmitted = (result: AttemptResult) => {
     setActiveAttempt(null);
     setCompletedResult(result);
+    rememberSubmittedResult(result);
     setResumeAttemptId(null);
     setPausedSummary(null);
     sessionStorage.removeItem(SESSION_ATTEMPT_KEY);
@@ -258,6 +300,21 @@ export default function App() {
     }
   };
 
+  const handleJumpToAnswerSheet = () => {
+    if (route === 'result') {
+      document.getElementById('answer-sheet-section')?.scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
+    if (route !== 'home') {
+      handleNavigate('home');
+      window.setTimeout(() => {
+        document.getElementById('answer-sheet-portal')?.scrollIntoView({ behavior: 'smooth' });
+      }, 100);
+    } else {
+      document.getElementById('answer-sheet-portal')?.scrollIntoView({ behavior: 'smooth' });
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#F6F9FC] text-[#0F294A]">
       {route !== 'exam' && (
@@ -266,6 +323,7 @@ export default function App() {
           onNavigate={handleNavigate}
           onJumpToChapters={handleJumpToChapters}
           onJumpToRules={handleJumpToRules}
+          onJumpToAnswerSheet={handleJumpToAnswerSheet}
         />
       )}
 
@@ -276,6 +334,7 @@ export default function App() {
           error={chaptersError}
           resumeAttemptId={resumeAttemptId}
           pausedSummary={pausedSummary}
+          recentResults={recentResults}
           resumeError={resumeError}
           onSelectChapter={(ch) => {
             setStartError(null);

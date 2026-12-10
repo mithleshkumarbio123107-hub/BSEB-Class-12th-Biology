@@ -4,6 +4,8 @@ import {
   BookOpenCheck,
   CheckCircle2,
   Clock,
+  Download,
+  FileCheck2,
   FileText,
   PlayCircle,
   RotateCcw,
@@ -11,7 +13,13 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
-import type { ChapterSummary, PausedAttemptSummary } from '../types/quiz';
+import { fetchAttemptAnswerSheet } from '../lib/api';
+import { downloadAnswerSheetPdf } from '../lib/pdfMarksheet';
+import type {
+  ChapterSummary,
+  PausedAttemptSummary,
+  RecentSubmittedAttempt,
+} from '../types/quiz';
 
 interface HomePageProps {
   chapters: ChapterSummary[];
@@ -19,6 +27,7 @@ interface HomePageProps {
   error: string | null;
   resumeAttemptId: string | null;
   pausedSummary: PausedAttemptSummary | null;
+  recentResults: RecentSubmittedAttempt[];
   resumeError: string | null;
   onSelectChapter: (chapter: ChapterSummary) => void;
   onResumeAttempt: (attemptId: string) => void;
@@ -47,6 +56,7 @@ export function HomePage({
   error,
   resumeAttemptId,
   pausedSummary,
+  recentResults,
   resumeError,
   onSelectChapter,
   onResumeAttempt,
@@ -55,6 +65,8 @@ export function HomePage({
   const [selectedUnit, setSelectedUnit] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [manualAttemptId, setManualAttemptId] = useState('');
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   const filteredChapters = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -82,7 +94,30 @@ export function HomePage({
     e.preventDefault();
     const cleaned = manualAttemptId.trim().toUpperCase();
     if (!cleaned) return;
+    setDownloadError(null);
     onResumeAttempt(cleaned);
+  };
+
+  const handleDirectDownloadAnswerSheet = async (attemptId: string) => {
+    const cleaned = attemptId.trim().toUpperCase();
+    if (!cleaned) {
+      setDownloadError('Please enter your submitted Attempt ID to download the Answer Sheet.');
+      return;
+    }
+    setDownloadError(null);
+    setDownloadingId(cleaned);
+    try {
+      const sheet = await fetchAttemptAnswerSheet(cleaned);
+      await downloadAnswerSheetPdf(sheet);
+    } catch (err) {
+      setDownloadError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to download Answer Sheet. Verify that this Attempt ID has been submitted.'
+      );
+    } finally {
+      setDownloadingId(null);
+    }
   };
 
   return (
@@ -142,31 +177,97 @@ export function HomePage({
         </div>
       )}
 
-      {/* Quick Resume by Attempt ID Bar */}
-      <div className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6 lg:px-8">
-          <p className="text-xs font-medium text-slate-600">
-            Have a paused Attempt ID? Enter it to resume from where you left off:
-          </p>
-          <form onSubmit={handleManualResume} className="flex items-center gap-2">
+      {/* Quick Attempt ID Bar: Resume Quiz OR View & Download Answer Sheet */}
+      <div id="answer-sheet-portal" className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#0F294A]">
+            <FileCheck2 className="h-4 w-4 shrink-0 text-[#1E4E86]" />
+            <span>
+              Answer Sheet &amp; Resume / उत्तर पुस्तिका डाउनलोड या क्विज़ रेज़्यूम करें (Attempt ID):
+            </span>
+          </div>
+          <form onSubmit={handleManualResume} className="flex flex-wrap items-center gap-2">
             <input
               type="text"
               value={manualAttemptId}
               onChange={(e) => setManualAttemptId(e.target.value)}
-              placeholder="e.g. BSEB12-CH11-AF6D3519"
+              placeholder="e.g. BSEB12-CH01-AF6D3519"
               className="w-52 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-[#0F294A] placeholder:text-slate-400 focus:border-[#0F294A] focus:outline-none"
             />
             <button
               type="submit"
-              className="rounded-lg bg-[#0F294A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#163A66]"
+              className="touch-manipulation rounded-lg bg-[#0F294A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#163A66]"
             >
-              Resume
+              Open / View
+            </button>
+            <button
+              type="button"
+              disabled={downloadingId !== null}
+              onClick={() => void handleDirectDownloadAnswerSheet(manualAttemptId)}
+              className="touch-manipulation inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-65"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>
+                {downloadingId && downloadingId === manualAttemptId.trim().toUpperCase()
+                  ? 'Downloading...'
+                  : 'Download Answer Sheet PDF'}
+              </span>
             </button>
           </form>
         </div>
-        {resumeError && (
+
+        {(resumeError || downloadError) && (
           <div className="mx-auto max-w-7xl px-4 pb-2.5 text-xs font-medium text-red-700 sm:px-6 lg:px-8">
-            {resumeError}
+            {downloadError || resumeError}
+          </div>
+        )}
+
+        {/* Recent Submitted Tests on this Device — Direct 1-Click View / Download Answer Sheet */}
+        {recentResults.length > 0 && (
+          <div className="border-t border-blue-100 bg-[#EBF4FF]/70">
+            <div className="mx-auto max-w-7xl px-4 py-3 sm:px-6 lg:px-8">
+              <p className="mb-2 text-xs font-bold text-[#0F294A]">
+                Your Recent Results &amp; Answer Sheets / हाल ही में दिए गए टेस्ट की उत्तर पुस्तिका:
+              </p>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {recentResults.slice(0, 3).map((rec) => (
+                  <div
+                    key={rec.attemptId}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-bold text-[#0F294A]">
+                        Ch {rec.chapterNumber} · {rec.studentName}
+                      </p>
+                      <p className="tabular-nums text-[11px] text-slate-600">
+                        <span className="font-mono">{rec.attemptId}</span> ·{' '}
+                        <strong className={rec.status === 'PASS' ? 'text-[#15803D]' : 'text-red-700'}>
+                          {rec.marksObtained}/{rec.totalMarks} ({rec.percentage.toFixed(0)}%)
+                        </strong>
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onResumeAttempt(rec.attemptId)}
+                        className="touch-manipulation rounded-md border border-[#0F294A] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0F294A] hover:bg-[#EBF4FF]"
+                      >
+                        View
+                      </button>
+                      <button
+                        type="button"
+                        disabled={downloadingId === rec.attemptId}
+                        onClick={() => void handleDirectDownloadAnswerSheet(rec.attemptId)}
+                        className="touch-manipulation inline-flex items-center gap-1 rounded-md bg-[#15803D] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#166534] disabled:opacity-65"
+                      >
+                        <Download className="h-3 w-3" />
+                        <span>{downloadingId === rec.attemptId ? '...' : 'Answer Sheet'}</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         )}
       </div>

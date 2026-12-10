@@ -62,6 +62,19 @@ export interface PausedAttemptSummary {
   remainingSeconds: number;
 }
 
+export interface RecentSubmittedAttempt {
+  attemptId: string;
+  studentName: string;
+  chapterNumber: number;
+  chapterTitleEn: string;
+  chapterTitleHi: string;
+  marksObtained: number;
+  totalMarks: number;
+  percentage: number;
+  status: 'PASS' | 'FAIL';
+  submittedAt: string;
+}
+
 export interface AttemptResult {
   attemptId: string;
   studentName: string;
