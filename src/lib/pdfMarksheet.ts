@@ -309,17 +309,651 @@ function pdfSafeText(text: string): string {
     .trim();
 }
 
+const BILINGUAL_FONT_FAMILY =
+  "'Noto Sans Devanagari', 'Plus Jakarta Sans', 'Mangal', 'Nirmala UI', system-ui, -apple-system, sans-serif";
+
+function drawCanvasRoundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  fillStyle?: string,
+  strokeStyle?: string,
+  lineWidth = 1.5
+): void {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+  if (fillStyle) {
+    ctx.fillStyle = fillStyle;
+    ctx.fill();
+  }
+  if (strokeStyle) {
+    ctx.strokeStyle = strokeStyle;
+    ctx.lineWidth = lineWidth;
+    ctx.stroke();
+  }
+}
+
+function wrapCanvasText(
+  ctx: CanvasRenderingContext2D,
+  rawText: string,
+  maxWidth: number
+): string[] {
+  const clean = String(rawText || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return [];
+
+  const words = clean.split(' ');
+  const lines: string[] = [];
+  let current = '';
+
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+    } else {
+      if (current) {
+        lines.push(current);
+      }
+      if (ctx.measureText(word).width <= maxWidth) {
+        current = word;
+      } else {
+        // Safely break unusually long uninterrupted tokens
+        let chunk = '';
+        for (const ch of Array.from(word)) {
+          const nextChunk = chunk + ch;
+          if (chunk && ctx.measureText(nextChunk).width > maxWidth) {
+            lines.push(chunk);
+            chunk = ch;
+          } else {
+            chunk = nextChunk;
+          }
+        }
+        current = chunk;
+      }
+    }
+  }
+  if (current) {
+    lines.push(current);
+  }
+  return lines;
+}
+
+async function generateBilingualCanvasAnswerSheetPdf(
+  answerSheet: AttemptAnswerSheet,
+  options: { wrongOnly?: boolean }
+): Promise<boolean> {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+    return false;
+  }
+  const canvas = document.createElement('canvas');
+  if (!canvas || typeof canvas.getContext !== 'function') {
+    return false;
+  }
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return false;
+  }
+
+  // Wait for Google Fonts (Noto Sans Devanagari + Plus Jakarta Sans) so Hindi renders crisply
+  try {
+    if (document.fonts) {
+      await Promise.race([
+        Promise.all([
+          document.fonts.load('600 18px "Noto Sans Devanagari"'),
+          document.fonts.load('700 21px "Noto Sans Devanagari"'),
+          document.fonts.ready,
+        ]),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 2000)),
+      ]);
+    }
+  } catch {
+    // proceed with system Devanagari fallback font
+  }
+
+  const { jsPDF } = await import('jspdf');
+  const { result } = answerSheet;
+  const items = options.wrongOnly
+    ? answerSheet.items.filter((i) => i.outcome === 'wrong')
+    : answerSheet.items;
+
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+
+  // High-DPI A4 Canvas (~150 DPI): crisp Hindi + English shaping via browser HarfBuzz engine
+  const W = 1240;
+  const H = 1754;
+  canvas.width = W;
+  canvas.height = H;
+
+  const margin = 64;
+  const contentW = W - margin * 2;
+  const bottomLimit = H - 88;
+  const optionLabels = ['A', 'B', 'C', 'D'];
+
+  let pageNumber = 0;
+
+  const flushCurrentPageToPdf = () => {
+    const imgData = canvas.toDataURL('image/jpeg', 0.88);
+    if (pageNumber > 1) {
+      doc.addPage();
+    }
+    doc.addImage(imgData, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
+  };
+
+  const startNewCanvasPage = (isFirst: boolean) => {
+    if (pageNumber > 0) {
+      flushCurrentPageToPdf();
+    }
+    pageNumber += 1;
+
+    // White A4 background
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, W, H);
+
+    // Outer subtle frame
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(36, 36, W - 72, H - 72);
+
+    if (!isFirst) {
+      ctx.fillStyle = '#0F294A';
+      ctx.fillRect(margin, 52, contentW, 44);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `700 18px ${BILINGUAL_FONT_FAMILY}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        `STUDENT COACHING INSTITUTE, GYANIMORE  |  Ch ${result.chapterNumber} Answer Sheet (${result.studentName})`,
+        margin + 16,
+        74
+      );
+      ctx.textAlign = 'right';
+      ctx.fillText(`Page ${pageNumber}`, W - margin - 16, 74);
+    }
+
+    // Footer bar on every page
+    ctx.fillStyle = '#64748B';
+    ctx.font = `500 15px ${BILINGUAL_FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      `STUDENT COACHING INSTITUTE, GYANIMORE  |  Director: Mr. Vishwajeet Kumar  |  Incharge: Mr. Mithlesh Kumar  |  Ref: ${result.attemptId}`,
+      W / 2,
+      H - 58
+    );
+    ctx.textAlign = 'left';
+  };
+
+  const drawColorLegend = (topY: number): number => {
+    drawCanvasRoundRect(ctx, margin, topY, contentW, 44, 6, '#F8FAFC', '#CBD5E1', 1.5);
+    const cy = topY + 22;
+    ctx.font = `700 17px ${BILINGUAL_FONT_FAMILY}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+
+    // Green
+    ctx.fillStyle = '#15803D';
+    ctx.beginPath();
+    ctx.arc(margin + 28, cy, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0F294A';
+    ctx.fillText('Green = Correct (सही चुना)', margin + 46, cy);
+
+    // Blue
+    ctx.fillStyle = '#2563EB';
+    ctx.beginPath();
+    ctx.arc(margin + 395, cy, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0F294A';
+    ctx.fillText('Blue = Correct Answer (सही उत्तर)', margin + 413, cy);
+
+    // Red
+    ctx.fillStyle = '#DC2626';
+    ctx.beginPath();
+    ctx.arc(margin + 785, cy, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0F294A';
+    ctx.fillText('Red = Wrong (गलत चुना)', margin + 803, cy);
+
+    return topY + 58;
+  };
+
+  // ====================
+  // PAGE 1 HEADER BANNER
+  // ====================
+  startNewCanvasPage(true);
+
+  drawCanvasRoundRect(ctx, margin, 54, contentW, 176, 8, '#0F294A');
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  ctx.fillStyle = '#6EE7B7';
+  ctx.font = `800 22px ${BILINGUAL_FONT_FAMILY}`;
+  ctx.fillText('STUDENT COACHING INSTITUTE, GYANIMORE', W / 2, 84);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `800 26px ${BILINGUAL_FONT_FAMILY}`;
+  ctx.fillText(
+    options.wrongOnly
+      ? 'BSEB CLASS 12 BIOLOGY — WRONG ANSWERS SHEET / गलत उत्तर पुस्तिका'
+      : 'BSEB CLASS 12 BIOLOGY — STUDENT ANSWER SHEET / उत्तर पुस्तिका',
+    W / 2,
+    118
+  );
+
+  ctx.fillStyle = '#DBEAFE';
+  ctx.font = `600 18px ${BILINGUAL_FONT_FAMILY}`;
+  ctx.fillText(
+    `Director: Mr. Vishwajeet Kumar  |  Incharge: Mr. Mithlesh Kumar  |  Ch ${result.chapterNumber}: ${result.chapterTitleHi} (${result.chapterTitleEn})`,
+    W / 2,
+    154,
+    contentW - 36
+  );
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `700 19px ${BILINGUAL_FONT_FAMILY}`;
+  ctx.fillText(
+    `Student: ${result.studentName}  |  Score: ${result.marksObtained}/${result.totalMarks} (${result.percentage.toFixed(2)}% - ${result.status})  |  Ref: ${result.attemptId}`,
+    W / 2,
+    194,
+    contentW - 36
+  );
+  ctx.textAlign = 'left';
+
+  let y = drawColorLegend(246);
+
+  // ================================
+  // PART 1: OMR SHEET (3-COLUMN GRID)
+  // ================================
+  const cols = 3;
+  const colGap = 22;
+  const colW = (contentW - colGap * (cols - 1)) / cols;
+  const omrRowH = 54;
+
+  let idx = 0;
+  while (idx < items.length) {
+    if (y + omrRowH > bottomLimit) {
+      startNewCanvasPage(false);
+      y = 114;
+    }
+
+    for (let c = 0; c < cols && idx < items.length; c++) {
+      const item = items[idx++];
+      const cellX = margin + c * (colW + colGap);
+
+      drawCanvasRoundRect(ctx, cellX, y, colW, omrRowH - 8, 8, '#FFFFFF', '#E2E8F0', 1.5);
+
+      ctx.fillStyle = '#0F294A';
+      ctx.font = `800 19px ${BILINGUAL_FONT_FAMILY}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`Q${item.position}`, cellX + 16, y + (omrRowH - 8) / 2);
+
+      const startBubbleX = cellX + 114;
+      const bubbleGap = 62;
+      const cy = y + (omrRowH - 8) / 2;
+
+      for (let optIdx = 0; optIdx < 4; optIdx++) {
+        const cx = startBubbleX + optIdx * bubbleGap;
+        const isCorrect = optIdx === item.correctOptionIndex;
+        const isSelected = optIdx === item.selectedOptionIndex;
+        const isGreen = isCorrect && isSelected;
+        const isBlue = isCorrect && !isSelected;
+        const isRed = !isCorrect && isSelected;
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, 17, 0, Math.PI * 2);
+        if (isGreen) {
+          ctx.fillStyle = '#15803D';
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+        } else if (isBlue) {
+          ctx.fillStyle = '#2563EB';
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+        } else if (isRed) {
+          ctx.fillStyle = '#DC2626';
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+        } else {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fill();
+          ctx.strokeStyle = '#CBD5E1';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.fillStyle = '#64748B';
+        }
+
+        ctx.font = `800 16px ${BILINGUAL_FONT_FAMILY}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(optionLabels[optIdx], cx, cy + 1);
+      }
+      ctx.textAlign = 'left';
+    }
+
+    y += omrRowH;
+  }
+
+  // =========================================================================
+  // PART 2: FULL BILINGUAL QUESTIONS & ALL 4 OPTIONS (HINDI + ENGLISH, OMR COLOR-CODED)
+  // =========================================================================
+  if (items.length > 0) {
+    startNewCanvasPage(false);
+    y = 114;
+
+    // Section Banner
+    drawCanvasRoundRect(ctx, margin, y, contentW, 48, 6, '#0F294A');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `800 20px ${BILINGUAL_FONT_FAMILY}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      options.wrongOnly
+        ? 'WRONG QUESTIONS & OPTIONS (HINDI + ENGLISH) / गलत प्रश्न एवं चारों विकल्प'
+        : 'FULL QUESTIONS & OPTIONS (HINDI + ENGLISH) / सभी प्रश्न एवं चारों विकल्प (OMR कलर कोड)',
+      margin + 18,
+      y + 24
+    );
+    y += 58;
+
+    y = drawColorLegend(y);
+
+    const cardPadX = 20;
+    const cardPadTop = 18;
+    const cardPadBottom = 16;
+    const optGapX = 16;
+    const optGapY = 12;
+    const optColW = (contentW - cardPadX * 2 - optGapX) / 2;
+    const optTextW = optColW - 60;
+
+    const qHiLineH = 29;
+    const qEnLineH = 25;
+    const optHiLineH = 24;
+    const optEnLineH = 22;
+    const descHiLineH = 24;
+    const descEnLineH = 21;
+
+    for (const item of items) {
+      const qHiRaw = (item.questionHi || '').trim();
+      const qEnRaw = (item.questionEn || '').trim();
+      const showBothQ = Boolean(qHiRaw && qEnRaw && qHiRaw !== qEnRaw);
+
+      ctx.font = `700 21px ${BILINGUAL_FONT_FAMILY}`;
+      const qPrimaryText = qHiRaw ? `Q${item.position}. ${qHiRaw}` : `Q${item.position}. ${qEnRaw}`;
+      const qHiLines = wrapCanvasText(ctx, qPrimaryText, contentW - cardPadX * 2);
+
+      ctx.font = `600 18px ${BILINGUAL_FONT_FAMILY}`;
+      const qEnLines = showBothQ ? wrapCanvasText(ctx, qEnRaw, contentW - cardPadX * 2) : [];
+
+      const qBlockH =
+        qHiLines.length * qHiLineH + (qEnLines.length > 0 ? 4 + qEnLines.length * qEnLineH : 0);
+
+      // Measure all 4 bilingual options (Hindi + English)
+      const optLayouts = [0, 1, 2, 3].map((optIdx) => {
+        const opt = item.options[optIdx];
+        const hi = (opt?.hi || '').trim();
+        const en = (opt?.en || '').trim();
+        const primary = hi || en || `Option ${optionLabels[optIdx]}`;
+        const secondary = hi && en && hi !== en ? en : '';
+
+        ctx.font = `700 18px ${BILINGUAL_FONT_FAMILY}`;
+        const hiLines = wrapCanvasText(ctx, primary, optTextW);
+
+        ctx.font = `500 16px ${BILINGUAL_FONT_FAMILY}`;
+        const enLines = secondary ? wrapCanvasText(ctx, secondary, optTextW) : [];
+
+        const innerH =
+          hiLines.length * optHiLineH + (enLines.length > 0 ? 3 + enLines.length * optEnLineH : 0);
+        return { hiLines, enLines, boxMinH: Math.max(46, innerH + 18) };
+      });
+
+      const row1H = Math.max(optLayouts[0].boxMinH, optLayouts[1].boxMinH);
+      const row2H = Math.max(optLayouts[2].boxMinH, optLayouts[3].boxMinH);
+
+      // Optional pure answer description (Hindi + English) if already cached for Blue options
+      const isBlueQuestion = item.selectedOptionIndex !== item.correctOptionIndex;
+      const descHiRaw = isBlueQuestion ? (item.answerDescHi || '').trim() : '';
+      const descEnRaw = isBlueQuestion ? (item.answerDescEn || '').trim() : '';
+      let descHiLines: string[] = [];
+      let descEnLines: string[] = [];
+      let descBoxH = 0;
+
+      if (descHiRaw || descEnRaw) {
+        const descMaxW = contentW - cardPadX * 2 - 28;
+        if (descHiRaw) {
+          ctx.font = `600 17px ${BILINGUAL_FONT_FAMILY}`;
+          descHiLines = wrapCanvasText(ctx, descHiRaw, descMaxW);
+        }
+        if (descEnRaw && descEnRaw !== descHiRaw) {
+          ctx.font = `500 15.5px ${BILINGUAL_FONT_FAMILY}`;
+          descEnLines = wrapCanvasText(ctx, descEnRaw, descMaxW);
+        }
+        descBoxH =
+          18 +
+          descHiLines.length * descHiLineH +
+          (descHiLines.length > 0 && descEnLines.length > 0 ? 4 : 0) +
+          descEnLines.length * descEnLineH;
+      }
+
+      const cardH =
+        cardPadTop +
+        qBlockH +
+        14 +
+        row1H +
+        optGapY +
+        row2H +
+        (descBoxH > 0 ? 12 + descBoxH : 0) +
+        cardPadBottom;
+
+      if (y + cardH > bottomLimit) {
+        startNewCanvasPage(false);
+        y = 114;
+      }
+
+      // Draw Question Card
+      drawCanvasRoundRect(ctx, margin, y, contentW, cardH, 10, '#FFFFFF', '#CBD5E1', 1.6);
+
+      // Draw Question Stem (Hindi + English)
+      let curY = y + cardPadTop;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = '#0F294A';
+      ctx.font = `700 21px ${BILINGUAL_FONT_FAMILY}`;
+      for (const line of qHiLines) {
+        ctx.fillText(line, margin + cardPadX, curY);
+        curY += qHiLineH;
+      }
+      if (qEnLines.length > 0) {
+        curY += 4;
+        ctx.fillStyle = '#1E3A5F';
+        ctx.font = `600 18px ${BILINGUAL_FONT_FAMILY}`;
+        for (const line of qEnLines) {
+          ctx.fillText(line, margin + cardPadX, curY);
+          curY += qEnLineH;
+        }
+      }
+
+      // Draw 2x2 Options Grid with Exact OMR Green / Blue / Red Color Coding
+      const optsStartY = y + cardPadTop + qBlockH + 14;
+      const rowHeights = [row1H, row2H];
+
+      for (let optIdx = 0; optIdx < 4; optIdx++) {
+        const rowIdx = Math.floor(optIdx / 2);
+        const colIdx = optIdx % 2;
+        const boxX = margin + cardPadX + colIdx * (optColW + optGapX);
+        const boxY = optsStartY + (rowIdx === 0 ? 0 : row1H + optGapY);
+        const boxH = rowHeights[rowIdx];
+        const layout = optLayouts[optIdx];
+
+        const isCorrect = optIdx === item.correctOptionIndex;
+        const isSelected = optIdx === item.selectedOptionIndex;
+        const isGreen = isCorrect && isSelected;
+        const isBlue = isCorrect && !isSelected;
+        const isRed = !isCorrect && isSelected;
+
+        // Colored Option Box
+        if (isGreen) {
+          drawCanvasRoundRect(ctx, boxX, boxY, optColW, boxH, 8, '#DCFCE7', '#15803D', 2.4);
+        } else if (isBlue) {
+          drawCanvasRoundRect(ctx, boxX, boxY, optColW, boxH, 8, '#DBEAFE', '#2563EB', 2.4);
+        } else if (isRed) {
+          drawCanvasRoundRect(ctx, boxX, boxY, optColW, boxH, 8, '#FEE2E2', '#DC2626', 2.4);
+        } else {
+          drawCanvasRoundRect(ctx, boxX, boxY, optColW, boxH, 8, '#FFFFFF', '#E2E8F0', 1.5);
+        }
+
+        // OMR Option Bubble (A/B/C/D)
+        const cx = boxX + 26;
+        const cy = boxY + 23;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+        if (isGreen) {
+          ctx.fillStyle = '#15803D';
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+        } else if (isBlue) {
+          ctx.fillStyle = '#2563EB';
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+        } else if (isRed) {
+          ctx.fillStyle = '#DC2626';
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+        } else {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fill();
+          ctx.strokeStyle = '#CBD5E1';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.fillStyle = '#64748B';
+        }
+        ctx.font = `800 15px ${BILINGUAL_FONT_FAMILY}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(optionLabels[optIdx], cx, cy + 1);
+
+        // Option Text (Hindi + English)
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        let ty = boxY + 10;
+
+        ctx.fillStyle = isGreen
+          ? '#14532D'
+          : isBlue
+            ? '#1E3A8A'
+            : isRed
+              ? '#991B1B'
+              : '#1E293B';
+        ctx.font = `${isGreen || isBlue || isRed ? '700' : '600'} 18px ${BILINGUAL_FONT_FAMILY}`;
+        for (const line of layout.hiLines) {
+          ctx.fillText(line, boxX + 50, ty);
+          ty += optHiLineH;
+        }
+
+        if (layout.enLines.length > 0) {
+          ty += 2;
+          ctx.fillStyle = isGreen
+            ? '#166534'
+            : isBlue
+              ? '#1D4ED8'
+              : isRed
+                ? '#B91C1C'
+                : '#475569';
+          ctx.font = `${isGreen || isBlue || isRed ? '600' : '500'} 16px ${BILINGUAL_FONT_FAMILY}`;
+          for (const line of layout.enLines) {
+            ctx.fillText(line, boxX + 50, ty);
+            ty += optEnLineH;
+          }
+        }
+      }
+
+      // Optional Pure Answer Description Box (Hindi + English)
+      if (descBoxH > 0) {
+        const descY = optsStartY + row1H + optGapY + row2H + 12;
+        drawCanvasRoundRect(
+          ctx,
+          margin + cardPadX,
+          descY,
+          contentW - cardPadX * 2,
+          descBoxH,
+          7,
+          '#EFF6FF',
+          '#93C5FD',
+          1.5
+        );
+
+        let dy = descY + 9;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        if (descHiLines.length > 0) {
+          ctx.fillStyle = '#0F294A';
+          ctx.font = `600 17px ${BILINGUAL_FONT_FAMILY}`;
+          for (const line of descHiLines) {
+            ctx.fillText(line, margin + cardPadX + 14, dy);
+            dy += descHiLineH;
+          }
+        }
+        if (descEnLines.length > 0) {
+          if (descHiLines.length > 0) dy += 4;
+          ctx.fillStyle = '#1E3A8A';
+          ctx.font = `500 15.5px ${BILINGUAL_FONT_FAMILY}`;
+          for (const line of descEnLines) {
+            ctx.fillText(line, margin + cardPadX + 14, dy);
+            dy += descEnLineH;
+          }
+        }
+      }
+
+      y += cardH + 16;
+    }
+  }
+
+  // Flush final page
+  flushCurrentPageToPdf();
+
+  const safeStudent = result.studentName.replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 30) || 'Student';
+  const suffix = options.wrongOnly ? 'WrongAnswers' : 'AnswerSheet';
+  triggerPdfDownload(
+    doc,
+    `BSEB_Class12_Biology_Ch${result.chapterNumber}_${suffix}_${safeStudent}.pdf`
+  );
+  return true;
+}
+
 /**
- * Generates a clean OMR-style A4 Answer Sheet PDF with ONLY Question Number + A, B, C, D circles:
- * - GREEN  = Correct option selected by student
- * - BLUE   = Correct option (when student picked wrong or skipped)
- * - RED    = Wrong option selected by student
- * Followed by pure answer-only descriptions for wrong/blue questions (no filler text).
+ * Generates an A4 Bilingual (Hindi + English) Answer Sheet PDF with:
+ * - PART 1: OMR Sheet (Q1..Q100 with Green / Blue / Red A, B, C, D bubbles)
+ * - PART 2: Full Questions & All 4 Options in Hindi + English with exact OMR color coding:
+ *   - GREEN = Correct option selected by student
+ *   - BLUE  = Correct option (when student picked wrong or skipped)
+ *   - RED   = Wrong option selected by student
  */
 export async function downloadAnswerSheetPdf(
   answerSheet: AttemptAnswerSheet,
   options: { wrongOnly?: boolean } = {}
 ): Promise<void> {
+  // Primary path: crisp native HarfBuzz Canvas-to-PDF renderer for flawless Hindi Devanagari + English
+  const renderedBilingual = await generateBilingualCanvasAnswerSheetPdf(answerSheet, options);
+  if (renderedBilingual) {
+    return;
+  }
+
+  // Fallback path (non-DOM environments): English vector jsPDF
   const { jsPDF } = await import('jspdf');
   const { result } = answerSheet;
   const items = options.wrongOnly
