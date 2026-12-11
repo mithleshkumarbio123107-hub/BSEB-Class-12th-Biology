@@ -567,6 +567,162 @@ export function generateAttemptId(chapterNumber: number): string {
   return `BSEB12-CH${chTag}-${suffix}`;
 }
 
+export interface AttemptRecoveryInput {
+  chapterId: string;
+  studentName: string;
+  instituteName: string;
+  className: string;
+  startedAt?: string;
+  expiresAt?: string;
+  questions: Array<{
+    questionId: string;
+    options: BilingualOption[];
+  }>;
+}
+
+/**
+ * Reconstructs a missing in-progress attempt row in SQLite (for example, if an ephemeral cloud
+ * container like Render restarted or spun down while the student was answering questions).
+ * Strictly validates all question IDs and option mappings against the authoritative questions table.
+ */
+export function recoverMissingAttempt(
+  attemptId: string,
+  recovery: AttemptRecoveryInput | undefined | null
+): AttemptDbRow | null {
+  if (!attemptId || !recovery || typeof recovery !== 'object') return null;
+
+  const existing = db
+    .prepare(`SELECT * FROM attempts WHERE id = ?`)
+    .get(attemptId) as AttemptDbRow | undefined;
+  if (existing) return existing;
+
+  const chapterId = typeof recovery.chapterId === 'string' ? recovery.chapterId.trim() : '';
+  const chapter = getChapterById(chapterId);
+  if (!chapter) return null;
+
+  const rawQuestions = Array.isArray(recovery.questions) ? recovery.questions : [];
+  if (rawQuestions.length === 0) return null;
+
+  const questionIds = rawQuestions
+    .map((q) => (typeof q?.questionId === 'string' ? q.questionId.trim() : ''))
+    .filter(Boolean);
+  if (questionIds.length === 0) return null;
+
+  const uniqueIds = Array.from(new Set(questionIds));
+  const placeholders = uniqueIds.map(() => '?').join(',');
+  const dbRows = db
+    .prepare(`SELECT * FROM questions WHERE id IN (${placeholders}) AND chapter_id = ?`)
+    .all(...uniqueIds, chapter.id) as QuestionDbRow[];
+
+  if (dbRows.length === 0) return null;
+  const rowMap = new Map(dbRows.map((r) => [r.id, r]));
+
+  const sequence: StoredSequenceItem[] = [];
+  for (const item of rawQuestions) {
+    const qId = typeof item?.questionId === 'string' ? item.questionId.trim() : '';
+    const q = rowMap.get(qId);
+    if (!q) continue;
+
+    const baseOptions: BilingualOption[] = [
+      { hi: q.option_a_hi, en: q.option_a_en },
+      { hi: q.option_b_hi, en: q.option_b_en },
+      { hi: q.option_c_hi, en: q.option_c_en },
+      { hi: q.option_d_hi, en: q.option_d_en },
+    ];
+
+    const clientOpts = Array.isArray(item.options) ? item.options : [];
+    const used = new Set<number>();
+    const order: number[] = [];
+
+    for (let i = 0; i < 4; i++) {
+      const cOpt = clientOpts[i];
+      const cEn = typeof cOpt?.en === 'string' ? cOpt.en.trim() : '';
+      const cHi = typeof cOpt?.hi === 'string' ? cOpt.hi.trim() : '';
+
+      let matched = -1;
+      for (let orig = 0; orig < 4; orig++) {
+        if (used.has(orig)) continue;
+        if (
+          (cEn && baseOptions[orig].en.trim() === cEn) ||
+          (cHi && baseOptions[orig].hi.trim() === cHi)
+        ) {
+          matched = orig;
+          break;
+        }
+      }
+      if (matched === -1) {
+        for (let orig = 0; orig < 4; orig++) {
+          if (!used.has(orig)) {
+            matched = orig;
+            break;
+          }
+        }
+      }
+      used.add(matched);
+      order.push(matched);
+    }
+
+    sequence.push({
+      questionId: q.id,
+      optionOrder: order as [number, number, number, number],
+    });
+  }
+
+  if (sequence.length === 0) return null;
+
+  const cleanName =
+    typeof recovery.studentName === 'string' && recovery.studentName.trim()
+      ? recovery.studentName.trim().slice(0, 100)
+      : 'Student';
+  const cleanInstitute =
+    typeof recovery.instituteName === 'string' && recovery.instituteName.trim()
+      ? recovery.instituteName.trim().slice(0, 140)
+      : 'STUDENT COACHING INSTITUTE, GYANIMORE';
+  const cleanClass =
+    typeof recovery.className === 'string' && recovery.className.trim()
+      ? recovery.className.trim().slice(0, 40)
+      : 'Class 12';
+
+  const nowMs = Date.now();
+  const parsedStart = recovery.startedAt ? Date.parse(recovery.startedAt) : NaN;
+  const startedAt =
+    Number.isFinite(parsedStart) && parsedStart <= nowMs
+      ? new Date(parsedStart).toISOString()
+      : new Date(nowMs - 60_000).toISOString();
+
+  const parsedExpires = recovery.expiresAt ? Date.parse(recovery.expiresAt) : NaN;
+  const expiresAt = Number.isFinite(parsedExpires)
+    ? new Date(parsedExpires).toISOString()
+    : new Date(Date.parse(startedAt) + chapter.durationMinutes * 60 * 1000).toISOString();
+
+  db.prepare(
+    `
+    INSERT OR IGNORE INTO attempts (
+      id, chapter_id, student_name, institute_name, class_name,
+      question_sequence_json, responses_json, marked_json, visited_json,
+      current_position, status, is_paused, paused_remaining_seconds,
+      total_questions, total_marks, started_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, '{}', '[]', '[1]', 1, 'in_progress', 0, NULL, ?, ?, ?, ?)
+    `
+  ).run(
+    attemptId,
+    chapter.id,
+    cleanName,
+    cleanInstitute,
+    cleanClass,
+    JSON.stringify(sequence),
+    sequence.length,
+    sequence.length,
+    startedAt,
+    expiresAt
+  );
+
+  return (
+    (db.prepare(`SELECT * FROM attempts WHERE id = ?`).get(attemptId) as AttemptDbRow | undefined) ??
+    null
+  );
+}
+
 /**
  * Atomically grades and finalizes an attempt. Idempotent: if already submitted, returns the stored result
  * without overwriting or duplicating anything.

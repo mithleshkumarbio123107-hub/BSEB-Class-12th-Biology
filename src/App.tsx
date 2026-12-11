@@ -154,6 +154,29 @@ export default function App() {
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     } catch (err) {
+      try {
+        const backupRaw = localStorage.getItem('bseb_active_exam_backup');
+        if (backupRaw) {
+          const backup = JSON.parse(backupRaw) as ActiveAttemptResponse;
+          if (backup && backup.attemptId === attemptId && Array.isArray(backup.questions)) {
+            const remainingSeconds = Math.max(
+              1,
+              Math.floor((new Date(backup.expiresAt).getTime() - Date.now()) / 1000)
+            );
+            setActiveAttempt({ ...backup, remainingSeconds });
+            setCompletedResult(null);
+            setResumeAttemptId(null);
+            setPausedSummary(null);
+            sessionStorage.setItem(SESSION_ATTEMPT_KEY, backup.attemptId);
+            setRoute('exam');
+            syncUrlAttempt(backup.attemptId);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            return;
+          }
+        }
+      } catch {
+        // ignore backup parse errors
+      }
       setResumeError(
         err instanceof Error
           ? err.message

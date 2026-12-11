@@ -3,6 +3,7 @@ import type {
   AdminOverviewStats,
   AdminQuestionRecord,
   AttemptAnswerSheet,
+  AttemptRecoveryPayload,
   AttemptResult,
   BilingualOption,
   ChapterSummary,
@@ -72,6 +73,7 @@ export async function saveAttemptProgress(
     markedForReview: number[];
     visited: number[];
     currentPosition: number;
+    recovery?: AttemptRecoveryPayload;
   }
 ): Promise<{ ok: boolean; remainingSeconds: number }> {
   return requestJson<{ ok: boolean; remainingSeconds: number }>(
@@ -90,6 +92,7 @@ export async function pauseQuizAttempt(
     markedForReview: number[];
     visited: number[];
     currentPosition: number;
+    recovery?: AttemptRecoveryPayload;
   }
 ): Promise<{ ok: boolean; attemptId: string; remainingSeconds: number; currentPosition: number }> {
   return requestJson<{
@@ -105,13 +108,14 @@ export async function pauseQuizAttempt(
 
 export async function submitQuizAttempt(
   attemptId: string,
-  responses: Record<number, number>
+  responses: Record<number, number>,
+  recovery?: AttemptRecoveryPayload
 ): Promise<AttemptResult> {
   const res = await requestJson<{ result: AttemptResult }>(
     `/api/attempts/${encodeURIComponent(attemptId)}/submit`,
     {
       method: 'POST',
-      body: JSON.stringify({ responses }),
+      body: JSON.stringify({ responses, recovery }),
     }
   );
   return res.result;

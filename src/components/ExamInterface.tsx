@@ -13,7 +13,14 @@ import {
 } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { pauseQuizAttempt, saveAttemptProgress, submitQuizAttempt } from '../lib/api';
-import type { ActiveAttemptResponse, AttemptResult, PausedAttemptSummary } from '../types/quiz';
+import type {
+  ActiveAttemptResponse,
+  AttemptRecoveryPayload,
+  AttemptResult,
+  PausedAttemptSummary,
+} from '../types/quiz';
+
+export const ACTIVE_EXAM_BACKUP_KEY = 'bseb_active_exam_backup';
 
 interface ExamInterfaceProps {
   attempt: ActiveAttemptResponse;
@@ -132,20 +139,50 @@ export function ExamInterface({ attempt, onSubmitted, onPaused }: ExamInterfaceP
   visitedRef.current = visited;
   currentPositionRef.current = currentPosition;
 
+  const recoveryPayload = useMemo<AttemptRecoveryPayload>(
+    () => ({
+      chapterId: attempt.chapter.id,
+      studentName: attempt.student.studentName,
+      instituteName: attempt.student.instituteName,
+      className: attempt.student.className,
+      startedAt: attempt.startedAt,
+      expiresAt: attempt.expiresAt,
+      questions: attempt.questions.map((q) => ({
+        questionId: q.questionId,
+        options: q.options,
+      })),
+    }),
+    [attempt]
+  );
+
   const persistProgress = useCallback(async () => {
     if (submittedLockRef.current) return;
+    const basePayload = {
+      responses: responsesRef.current,
+      markedForReview: Array.from(markedRef.current),
+      visited: Array.from(visitedRef.current),
+      currentPosition: currentPositionRef.current,
+    };
     try {
-      await saveAttemptProgress(attempt.attemptId, {
-        responses: responsesRef.current,
-        markedForReview: Array.from(markedRef.current),
-        visited: Array.from(visitedRef.current),
-        currentPosition: currentPositionRef.current,
-      });
+      await saveAttemptProgress(attempt.attemptId, basePayload);
       setSyncNotice(null);
-    } catch {
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.toLowerCase().includes('not found')) {
+        try {
+          await saveAttemptProgress(attempt.attemptId, {
+            ...basePayload,
+            recovery: recoveryPayload,
+          });
+          setSyncNotice(null);
+          return;
+        } catch {
+          // fall through to reconnecting notice
+        }
+      }
       setSyncNotice('Reconnecting to save responses...');
     }
-  }, [attempt.attemptId]);
+  }, [attempt.attemptId, recoveryPayload]);
 
   const handlePauseAndExit = useCallback(async () => {
     if (submittedLockRef.current) return;
@@ -158,6 +195,7 @@ export function ExamInterface({ attempt, onSubmitted, onPaused }: ExamInterfaceP
         markedForReview: Array.from(markedRef.current),
         visited: Array.from(visitedRef.current),
         currentPosition: currentPositionRef.current,
+        recovery: recoveryPayload,
       });
       onPaused({
         attemptId: attempt.attemptId,
@@ -174,7 +212,7 @@ export function ExamInterface({ attempt, onSubmitted, onPaused }: ExamInterfaceP
       setPausing(false);
       setPauseError(err instanceof Error ? err.message : 'Unable to pause exam. Please try again.');
     }
-  }, [attempt, onPaused, totalQuestions]);
+  }, [attempt, onPaused, recoveryPayload, totalQuestions]);
 
   const handleFinalSubmit = useCallback(async () => {
     if (submittedLockRef.current) return;
@@ -182,18 +220,46 @@ export function ExamInterface({ attempt, onSubmitted, onPaused }: ExamInterfaceP
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const result = await submitQuizAttempt(attempt.attemptId, responsesRef.current);
+      const result = await submitQuizAttempt(
+        attempt.attemptId,
+        responsesRef.current,
+        recoveryPayload
+      );
+      try {
+        localStorage.removeItem(ACTIVE_EXAM_BACKUP_KEY);
+      } catch {
+        // ignore storage errors
+      }
       onSubmitted(result);
     } catch (err) {
       submittedLockRef.current = false;
       setSubmitting(false);
       setSubmitError(err instanceof Error ? err.message : 'Submission failed. Please try again.');
     }
-  }, [attempt.attemptId, onSubmitted]);
+  }, [attempt.attemptId, onSubmitted, recoveryPayload]);
 
   const handleTimerExpire = useCallback(() => {
     void handleFinalSubmit();
   }, [handleFinalSubmit]);
+
+  // Keep a local browser backup of responses so refreshes or server restarts never lose answers
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        ACTIVE_EXAM_BACKUP_KEY,
+        JSON.stringify({
+          ...attempt,
+          responses,
+          markedForReview: Array.from(markedForReview),
+          visited: Array.from(visited),
+          currentPosition,
+          remainingSeconds: remainingSecRef.current,
+        })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [attempt, responses, markedForReview, visited, currentPosition]);
 
   // Auto-save on answer, mark, or question navigation
   useEffect(() => {

@@ -26,6 +26,7 @@ import {
   getAllChapters,
   getCachedAnswerDescriptions,
   getChapterById,
+  recoverMissingAttempt,
   rowToAdminQuestion,
   saveCachedAnswerDescription,
   seedInitialData,
@@ -477,9 +478,13 @@ function sanitizeAttemptProgressInput(
 app.patch('/api/attempts/:attemptId/progress', (req: Request, res: Response) => {
   try {
     const attemptId = String(req.params.attemptId || '').trim();
-    const attempt = db
+    let attempt = db
       .prepare(`SELECT * FROM attempts WHERE id = ?`)
       .get(attemptId) as AttemptDbRow | undefined;
+
+    if (!attempt && req.body?.recovery) {
+      attempt = recoverMissingAttempt(attemptId, req.body.recovery) ?? undefined;
+    }
 
     if (!attempt) {
       res.status(404).json({ error: 'Quiz attempt not found.' });
@@ -532,9 +537,13 @@ app.patch('/api/attempts/:attemptId/progress', (req: Request, res: Response) => 
 app.post('/api/attempts/:attemptId/pause', (req: Request, res: Response) => {
   try {
     const attemptId = String(req.params.attemptId || '').trim();
-    const attempt = db
+    let attempt = db
       .prepare(`SELECT * FROM attempts WHERE id = ?`)
       .get(attemptId) as AttemptDbRow | undefined;
+
+    if (!attempt && req.body?.recovery) {
+      attempt = recoverMissingAttempt(attemptId, req.body.recovery) ?? undefined;
+    }
 
     if (!attempt) {
       res.status(404).json({ error: 'Quiz attempt not found.' });
@@ -589,8 +598,14 @@ app.post('/api/attempts/:attemptId/pause', (req: Request, res: Response) => {
 app.post('/api/attempts/:attemptId/submit', (req: Request, res: Response) => {
   try {
     const attemptId = String(req.params.attemptId || '').trim();
-    const { responses } = req.body ?? {};
-    const result = finalizeAttempt(attemptId, responses);
+    const { responses, recovery } = req.body ?? {};
+    let result = finalizeAttempt(attemptId, responses);
+    if (!result && recovery) {
+      const recovered = recoverMissingAttempt(attemptId, recovery);
+      if (recovered) {
+        result = finalizeAttempt(attemptId, responses);
+      }
+    }
     if (!result) {
       res.status(404).json({ error: 'Quiz attempt not found.' });
       return;

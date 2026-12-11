@@ -62,6 +62,19 @@ export interface PausedAttemptSummary {
   remainingSeconds: number;
 }
 
+export interface AttemptRecoveryPayload {
+  chapterId: string;
+  studentName: string;
+  instituteName: string;
+  className: string;
+  startedAt: string;
+  expiresAt: string;
+  questions: Array<{
+    questionId: string;
+    options: BilingualOption[];
+  }>;
+}
+
 export interface RecentSubmittedAttempt {
   attemptId: string;
   studentName: string;
